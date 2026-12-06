@@ -106,6 +106,27 @@ npm run dev
 
 ---
 
+## Live Cloud Deployment (1-Click Render + Vercel)
+
+### Option 1: Full-Stack 1-Click on Render (`render.yaml`)
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/aishwar2/EquityGPT-India)
+
+Deploys the full stack automatically from [`render.yaml`](render.yaml):
+- **PostgreSQL** (`marketmitra-db`) + **Redis** (`marketmitra-redis`)
+- **FastAPI Backend** (`marketmitra-api`, with live NSE + ET/Moneycontrol RSS sync enabled)
+- **Next.js 15 Web UI** (`marketmitra-web`, runtime proxying `/api/v1/*` to `marketmitra-api`)
+
+### Option 2: Next.js 15 Frontend on Vercel + Backend on Render
+
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/aishwar2/EquityGPT-India&root-directory=frontend&env=INTERNAL_API_URL&envDescription=URL%20of%20your%20deployed%20MarketMitra%20FastAPI%20backend)
+
+1. Deploy [`render.yaml`](render.yaml) on Render to obtain your backend URL (e.g., `https://marketmitra-api.onrender.com`).
+2. Import `aishwar2/EquityGPT-India` in **Vercel** with **Root Directory = `frontend`** (configured by [`frontend/vercel.json`](frontend/vercel.json)).
+3. Set environment variable `INTERNAL_API_URL=https://marketmitra-api.onrender.com` and deploy.
+
+---
+
 ## Screenshots Section
 
 | View | Route | Highlights |

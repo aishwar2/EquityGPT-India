@@ -73,6 +73,10 @@ class Settings:
             if origin.strip()
         ]
     )
+    cors_origin_regex: str = os.getenv(
+        "CORS_ORIGIN_REGEX",
+        r"https://.*\.(vercel\.app|onrender\.com)",
+    )
 
     # Live Market Data & News RSS Feeds
     enable_live_market_sync: bool = os.getenv("ENABLE_LIVE_MARKET_SYNC", "false").lower() == "true"

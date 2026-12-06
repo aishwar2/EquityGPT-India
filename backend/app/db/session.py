@@ -175,7 +175,10 @@ class DatabaseManager:
     """Thread-safe database connection manager for PostgreSQL and SQLite."""
 
     def __init__(self, database_url: str | None = None) -> None:
-        self.database_url = database_url or get_settings().database_url
+        raw_url = database_url or get_settings().database_url
+        if raw_url.startswith("postgres://"):
+            raw_url = raw_url.replace("postgres://", "postgresql://", 1)
+        self.database_url = raw_url
         self.is_postgres = self.database_url.startswith("postgresql")
         self._lock = threading.RLock()
         self._memory_conn: sqlite3.Connection | None = None
