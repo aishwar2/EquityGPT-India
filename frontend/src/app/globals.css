@@ -1,0 +1,76 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 210 25% 98%;
+    --foreground: 222 47% 11%;
+    --card: 0 0% 100%;
+    --card-foreground: 222 47% 11%;
+    --primary: 160 84% 39%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 214 32% 94%;
+    --secondary-foreground: 222 47% 11%;
+    --muted: 214 32% 94%;
+    --muted-foreground: 215 16% 47%;
+    --accent: 217 91% 60%;
+    --accent-foreground: 0 0% 100%;
+    --border: 214 32% 89%;
+    --input: 214 32% 89%;
+    --ring: 160 84% 39%;
+    --radius: 0.85rem;
+  }
+
+  .dark {
+    --background: 224 42% 6%;
+    --foreground: 210 40% 98%;
+    --card: 222 39% 10%;
+    --card-foreground: 210 40% 98%;
+    --primary: 160 84% 43%;
+    --primary-foreground: 222 47% 11%;
+    --secondary: 220 28% 15%;
+    --secondary-foreground: 210 40% 98%;
+    --muted: 220 28% 15%;
+    --muted-foreground: 215 20% 65%;
+    --accent: 217 91% 60%;
+    --accent-foreground: 210 40% 98%;
+    --border: 218 26% 18%;
+    --input: 218 26% 18%;
+    --ring: 160 84% 43%;
+  }
+}
+
+* {
+  border-color: hsl(var(--border));
+}
+
+body {
+  background-color: hsl(var(--background));
+  color: hsl(var(--foreground));
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+/* Institutional Glassmorphism Surfaces */
+.glass-card {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.82), rgba(255, 255, 255, 0.68));
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  box-shadow: 0 10px 30px -12px rgba(15, 23, 42, 0.08);
+}
+
+.dark .glass-card {
+  background: linear-gradient(145deg, rgba(17, 25, 45, 0.84), rgba(11, 18, 34, 0.72));
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  box-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.55);
+}
+
+.gradient-mesh {
+  background-image:
+    radial-gradient(at 12% 10%, rgba(16, 185, 129, 0.12) 0px, transparent 48%),
+    radial-gradient(at 88% 15%, rgba(59, 130, 246, 0.11) 0px, transparent 45%),
+    radial-gradient(at 50% 90%, rgba(139, 92, 246, 0.08) 0px, transparent 50%);
+}
