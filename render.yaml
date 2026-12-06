@@ -1,7 +1,6 @@
 services:
-  - type: pserv
+  - type: keyvalue
     name: marketmitra-redis
-    runtime: keyvalue
     plan: free
     ipAllowList: []
 
