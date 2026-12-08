@@ -1,9 +1,4 @@
 services:
-  - type: keyvalue
-    name: marketmitra-redis
-    plan: free
-    ipAllowList: []
-
   - type: web
     name: marketmitra-api
     runtime: docker
@@ -19,11 +14,6 @@ services:
       - key: DATABASE_URL
         fromDatabase:
           name: marketmitra-db
-          property: connectionString
-      - key: REDIS_URL
-        fromService:
-          type: keyvalue
-          name: marketmitra-redis
           property: connectionString
       - key: JWT_SECRET_KEY
         generateValue: true
