@@ -1224,13 +1224,15 @@ def seed_database(db: DatabaseManager) -> None:
             )
 
     # 4. Deactivate any legacy demo account & enforce primary admin (aishwar only)
+    false_val: bool | int = False if db.is_postgres else 0
+    true_val: bool | int = True if db.is_postgres else 1
     db.execute_write(
-        "UPDATE users SET is_active = 0 WHERE LOWER(email) = ?",
-        ("demo@marketmitra.ai",),
+        "UPDATE users SET is_active = ? WHERE LOWER(email) = ?",
+        (false_val, "demo@marketmitra.ai"),
     )
     db.execute_write(
-        "UPDATE users SET is_admin = 0 WHERE LOWER(email) != ?",
-        ("aishwar",),
+        "UPDATE users SET is_admin = ? WHERE LOWER(email) != ?",
+        (false_val, "aishwar"),
     )
 
     authorized_user = repo.get_user_by_email("aishwar")
@@ -1265,6 +1267,6 @@ def seed_database(db: DatabaseManager) -> None:
             repo.add_to_watchlist(authorized_user["id"], ticker, target_price=target, notes=note)
     elif not authorized_user.get("is_admin"):
         db.execute_write(
-            "UPDATE users SET is_admin = 1 WHERE id = ?",
-            (int(authorized_user["id"]),),
+            "UPDATE users SET is_admin = ? WHERE id = ?",
+            (true_val, int(authorized_user["id"])),
         )

@@ -324,7 +324,13 @@ class DatabaseManager:
         formatted_sql = sql.replace("?", "%s") if self.is_postgres else sql
         with self.connection() as conn:
             cur = conn.cursor()
-            if self.is_postgres and formatted_sql.lstrip().upper().startswith("INSERT") and "RETURNING" not in formatted_sql.upper():
+            upper_sql = formatted_sql.lstrip().upper()
+            if (
+                self.is_postgres
+                and upper_sql.startswith("INSERT")
+                and "RETURNING" not in upper_sql
+                and "INTO SYSTEM_SETTINGS" not in upper_sql
+            ):
                 formatted_sql = formatted_sql.rstrip().rstrip(";") + " RETURNING id"
                 cur.execute(formatted_sql, params)
                 row = cur.fetchone()
