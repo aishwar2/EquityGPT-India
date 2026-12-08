@@ -39,9 +39,9 @@ export function PriceTrendChart({
   data: Array<{ month: string; price: number; dma_50: number; dma_200: number }>;
 }) {
   return (
-    <div className="h-[290px] w-full">
+    <div className="h-[240px] sm:h-[290px] w-full">
       <ResponsiveContainer width="100%" height="100%">
-        <AreaChart data={data} margin={{ top: 10, right: 16, left: 0, bottom: 0 }}>
+        <AreaChart data={data} margin={{ top: 10, right: 8, left: -10, bottom: 0 }}>
           <defs>
             <linearGradient id="priceFill" x1="0" y1="0" x2="0" y2="1">
               <stop offset="5%" stopColor="#10b981" stopOpacity={0.38} />
@@ -100,9 +100,9 @@ export function PriceTrendChart({
 
 export function FinancialsBarChart({ data }: { data: FinancialRow[] }) {
   return (
-    <div className="h-[260px] w-full">
+    <div className="h-[230px] sm:h-[260px] w-full">
       <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={data} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
+        <BarChart data={data} margin={{ top: 10, right: 8, left: -10, bottom: 0 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.15)" />
           <XAxis dataKey="fiscal_year" stroke="#94a3b8" fontSize={12} />
           <YAxis stroke="#94a3b8" fontSize={12} />

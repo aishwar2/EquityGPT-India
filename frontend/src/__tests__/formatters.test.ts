@@ -1,4 +1,4 @@
-import { formatCrores, formatINR, formatSignedPct, ratingTone } from "@/lib/utils";
+import { allotmentTone, formatCrores, formatINR, formatSignedPct, formatUserHandle, ratingTone } from "@/lib/utils";
 
 describe("MarketMitra INR & rating formatters", () => {
   test("formats Indian Rupees with comma grouping", () => {
@@ -22,5 +22,17 @@ describe("MarketMitra INR & rating formatters", () => {
     expect(ratingTone("Sell")).toContain("rose");
     expect(ratingTone("Low Risk")).toContain("emerald");
     expect(ratingTone("High Risk")).toContain("rose");
+  });
+
+  test("returns appropriate tone classes for IPO allotment chances", () => {
+    expect(allotmentTone("High")).toContain("emerald");
+    expect(allotmentTone("Medium")).toContain("amber");
+    expect(allotmentTone("Low")).toContain("rose");
+  });
+
+  test("formats usernames and emails cleanly without double @", () => {
+    expect(formatUserHandle("aishwar")).toBe("@aishwar");
+    expect(formatUserHandle("priya@example.com")).toBe("priya@example.com");
+    expect(formatUserHandle("")).toBe("");
   });
 });

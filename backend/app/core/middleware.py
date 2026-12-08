@@ -87,10 +87,15 @@ class CSRFMiddleware(BaseHTTPMiddleware):
     SAFE_METHODS = {"GET", "HEAD", "OPTIONS", "TRACE"}
     EXEMPT_PATHS = {
         "/api/v1/auth/login",
-        "/api/v1/auth/register",
-        "/api/v1/auth/google",
-        "/api/v1/auth/demo",
         "/api/v1/auth/refresh",
+        "/api/v1/auth/register",
+        "/api/v1/auth/register/request-otp",
+        "/api/v1/auth/register/verify-otp",
+        "/auth/login",
+        "/auth/refresh",
+        "/auth/register",
+        "/auth/register/request-otp",
+        "/auth/register/verify-otp",
     }
 
     async def dispatch(self, request: Request, call_next: Callable) -> Response:

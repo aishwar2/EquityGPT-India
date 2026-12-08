@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 from collections import defaultdict
 from typing import Any
 
@@ -12,22 +13,40 @@ from app.services.scoring_engine import compute_risk_score, score_stock
 
 
 def parse_portfolio_csv(csv_text: str) -> list[dict[str, Any]]:
-    """Parse CSV rows formatted as `Ticker,Qty,BuyPrice` into validated holding records."""
-    cleaned = (csv_text or "").strip()
+    """Parse CSV/TSV rows formatted as `Ticker,Qty,BuyPrice` into validated holding records."""
+    cleaned = (csv_text or "").lstrip("\ufeff").strip()
     if not cleaned:
         raise ValueError("CSV payload is empty.")
 
-    reader = csv.DictReader(io.StringIO(cleaned))
+    sample_line = cleaned.splitlines()[0]
+    delimiter = "\t" if "\t" in sample_line and "," not in sample_line else (";" if ";" in sample_line and "," not in sample_line else ",")
+
+    reader = csv.DictReader(io.StringIO(cleaned), delimiter=delimiter)
     if not reader.fieldnames:
         raise ValueError("CSV must contain headers: Ticker,Qty,BuyPrice.")
 
-    normalized_headers = {h.strip().lower(): h for h in reader.fieldnames if h}
-    ticker_col = normalized_headers.get("ticker") or normalized_headers.get("symbol")
-    qty_col = normalized_headers.get("qty") or normalized_headers.get("quantity")
+    normalized_headers = {
+        re.sub(r"[^a-z]", "", h.lower()): h
+        for h in reader.fieldnames
+        if h and h.strip()
+    }
+    ticker_col = (
+        normalized_headers.get("ticker")
+        or normalized_headers.get("symbol")
+        or normalized_headers.get("stock")
+        or normalized_headers.get("instrument")
+        or normalized_headers.get("scrip")
+    )
+    qty_col = (
+        normalized_headers.get("qty")
+        or normalized_headers.get("quantity")
+        or normalized_headers.get("shares")
+    )
     price_col = (
         normalized_headers.get("buyprice")
-        or normalized_headers.get("buy_price")
-        or normalized_headers.get("avg_price")
+        or normalized_headers.get("avgprice")
+        or normalized_headers.get("averageprice")
+        or normalized_headers.get("avgcost")
         or normalized_headers.get("price")
     )
 
@@ -42,7 +61,14 @@ def parse_portfolio_csv(csv_text: str) -> list[dict[str, Any]]:
         ticker = normalize_ticker(raw_ticker)
         try:
             qty = float((row.get(qty_col) or "").replace(",", "").strip())
-            buy_price = float((row.get(price_col) or "").replace(",", "").replace("₹", "").strip())
+            buy_price = float(
+                (row.get(price_col) or "")
+                .replace(",", "")
+                .replace("₹", "")
+                .replace("Rs.", "")
+                .replace("Rs", "")
+                .strip()
+            )
         except ValueError as exc:
             raise ValueError(f"Invalid numeric value on CSV line {idx} for {ticker}.") from exc
 

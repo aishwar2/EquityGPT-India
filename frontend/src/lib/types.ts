@@ -5,6 +5,76 @@ export interface UserProfile {
   auth_provider: string;
   preferred_model: "llama3.2" | "qwen2.5";
   risk_profile: "conservative" | "moderate" | "aggressive";
+  is_admin?: boolean;
+}
+
+export interface AdminUserItem extends UserProfile {
+  is_active: boolean;
+  is_admin: boolean;
+  email_verified?: boolean;
+  created_at: string;
+}
+
+export interface RegisterSendOtpResponse {
+  status: string;
+  message: string;
+  email: string;
+  delivery: string;
+  expires_in_minutes: number;
+  dev_otp?: string | null;
+}
+
+export interface RegisterVerifyResponse {
+  status: string;
+  message: string;
+  email: string;
+  pending_approval: boolean;
+}
+
+export interface AdminUserListResponse {
+  total: number;
+  active_count: number;
+  admin_count: number;
+  items: AdminUserItem[];
+}
+
+export interface AdminUserCreatePayload {
+  username: string;
+  full_name: string;
+  password: string;
+  preferred_model?: "llama3.2" | "qwen2.5";
+  risk_profile?: "conservative" | "moderate" | "aggressive";
+  is_active?: boolean;
+  is_admin?: boolean;
+}
+
+export interface AdminUserUpdatePayload {
+  full_name?: string;
+  password?: string;
+  preferred_model?: "llama3.2" | "qwen2.5";
+  risk_profile?: "conservative" | "moderate" | "aggressive";
+  is_active?: boolean;
+  is_admin?: boolean;
+}
+
+export interface SmtpConfigResponse {
+  configured: boolean;
+  smtp_host: string;
+  smtp_port: number;
+  smtp_user: string;
+  has_password: boolean;
+  smtp_from: string;
+  smtp_use_tls: boolean;
+  source: string;
+}
+
+export interface SmtpConfigUpdatePayload {
+  smtp_host: string;
+  smtp_port: number;
+  smtp_user: string;
+  smtp_password?: string;
+  smtp_from: string;
+  smtp_use_tls: boolean;
 }
 
 export interface AuthResponse {
@@ -50,6 +120,33 @@ export interface StockItem {
   ai_score?: number;
   ai_rating?: string;
   ai_signal?: string;
+  lower_circuit?: number;
+  upper_circuit?: number;
+  circuit_band_pct?: number;
+}
+
+export interface ScannerAdvisoryPick {
+  ticker: string;
+  name: string;
+  exchange: string;
+  sector: string;
+  cmp: number;
+  prev_close: number;
+  day_change_pct: number;
+  lower_circuit: number;
+  upper_circuit: number;
+  circuit_band_pct: number;
+  ai_score: number;
+  ai_rating: string;
+  risk_level?: string;
+  urgency?: string;
+  reason: string;
+}
+
+export interface ScannerAdvisory {
+  buy_picks: ScannerAdvisoryPick[];
+  sell_fast_picks: ScannerAdvisoryPick[];
+  note: string;
 }
 
 export interface FinancialRow {
@@ -87,6 +184,15 @@ export interface StockAnalysisData {
     mid_band: number;
   }>;
   related_news: NewsItem[];
+}
+
+export interface MarketSearchItem {
+  ticker: string;
+  name: string;
+  exchange: "NSE" | "BSE" | "MCX" | string;
+  sector: string;
+  cmp: number | null;
+  source: string;
 }
 
 export interface PortfolioHolding {
@@ -134,9 +240,13 @@ export interface IPOItem {
   lot_size: number;
   issue_size_cr: number;
   gmp: number;
+  prev_gmp?: number;
+  gmp_change?: number;
+  gmp_updated_at?: string;
   gmp_pct: number;
   min_investment: number;
   estimated_listing_price: number;
+  estimated_listing_gain_per_lot?: number;
   qib_subscription: number;
   nii_subscription: number;
   retail_subscription: number;
@@ -147,12 +257,45 @@ export interface IPOItem {
   fundamentals_note: string;
   ipo_rating: "Low Risk" | "Medium Risk" | "High Risk";
   ai_verdict: string;
+  allotment_chance?: "High" | "Medium" | "Low";
+  allotment_probability_pct?: number | null;
+  allotment_note?: string;
+}
+
+export interface IPOGmpChangeItem {
+  symbol: string;
+  company: string;
+  status: "upcoming" | "open" | "closed";
+  prev_gmp: number;
+  gmp: number;
+  gmp_change: number;
+  gmp_pct: number;
+  gmp_updated_at: string;
+}
+
+export interface IPOAlertSettings {
+  ipo_alerts_enabled: boolean;
+  ipo_alert_email: string;
+  last_ipo_alert_at: string;
+  upcoming_count: number;
+  gmp_changes_count: number;
+}
+
+export interface IPOAlertSendResult {
+  status: string;
+  recipient_email: string;
+  delivery: string;
+  report_date_ist: string;
+  upcoming_count: number;
+  gmp_changes_count: number;
+  preview_text: string;
 }
 
 export interface WatchlistItem {
   id: number;
   ticker: string;
   name: string;
+  exchange?: string;
   sector: string;
   cmp: number;
   prev_close: number;
@@ -168,6 +311,22 @@ export interface WatchlistItem {
   notes: string;
   ai_score: number;
   ai_rating: string;
+}
+
+export interface WatchlistAlertSettings {
+  eod_alerts_enabled: boolean;
+  alert_email: string;
+  alert_send_time_ist: string;
+  last_eod_alert_date: string;
+}
+
+export interface WatchlistSendAlertResult {
+  status: string;
+  recipient_email: string;
+  delivery: string;
+  report_date_ist: string;
+  items_count: number;
+  preview_text: string;
 }
 
 export interface NewsItem {

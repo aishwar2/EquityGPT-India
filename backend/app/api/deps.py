@@ -69,14 +69,14 @@ def get_current_user(
     return user
 
 
-def get_effective_user(
-    optional_user: dict[str, Any] | None = Depends(get_optional_user),
-    repo: MarketRepository = Depends(get_repo),
+def get_current_admin(
+    current_user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """Return authenticated user, or fall back to seeded demo investor for frictionless exploration."""
-    if optional_user:
-        return optional_user
-    demo = repo.get_user_by_email("demo@marketmitra.ai")
-    if demo:
-        return demo
-    raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required.")
+    """Require the authenticated primary administrator account (aishwar)."""
+    identifier = str(current_user.get("email", "")).strip().lower()
+    if not current_user.get("is_admin") or identifier != "aishwar":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator access is restricted exclusively to aishwar.",
+        )
+    return current_user

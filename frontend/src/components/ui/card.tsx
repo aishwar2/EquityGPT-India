@@ -7,7 +7,10 @@ export function Card({
 }: React.HTMLAttributes<HTMLDivElement>) {
   return (
     <div
-      className={cn("glass-card rounded-2xl p-5 transition-colors", className)}
+      className={cn(
+        "glass-card rounded-2xl p-4 sm:p-5 transition-all duration-200",
+        className
+      )}
       {...props}
     />
   );

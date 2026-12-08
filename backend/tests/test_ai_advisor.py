@@ -49,8 +49,8 @@ class TestAIAdvisor(unittest.TestCase):
         self.assertIn("| Metric |", res["reply"])
 
     def test_ipo_and_portfolio_context_query(self) -> None:
-        demo = self.repo.get_user_by_email("demo@marketmitra.ai")
-        res = self._ask("Which upcoming or open IPO should I track?", user_id=demo["id"] if demo else None)
+        user = self.repo.get_user_by_email("aishwar")
+        res = self._ask("Which upcoming or open IPO should I track?", user_id=user["id"] if user else None)
         self.assertIn("NSDL", res["reply"])
         self.assertIn(EDUCATIONAL_DISCLAIMER, res["reply"])
 

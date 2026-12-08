@@ -11,6 +11,12 @@ CREATE TABLE IF NOT EXISTS users (
     preferred_model VARCHAR(64) NOT NULL DEFAULT 'llama3.2',
     risk_profile VARCHAR(32) NOT NULL DEFAULT 'moderate',
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    is_admin BOOLEAN NOT NULL DEFAULT FALSE,
+    email_verified BOOLEAN NOT NULL DEFAULT TRUE,
+    eod_alerts_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    alert_email VARCHAR(255) NOT NULL DEFAULT '',
+    alert_send_time_ist VARCHAR(10) NOT NULL DEFAULT '15:45',
+    last_eod_alert_date VARCHAR(16) NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -156,3 +162,20 @@ CREATE TABLE IF NOT EXISTS market_news (
 
 CREATE INDEX IF NOT EXISTS idx_market_news_source ON market_news(source);
 CREATE INDEX IF NOT EXISTS idx_market_news_sentiment ON market_news(sentiment);
+
+CREATE TABLE IF NOT EXISTS registration_otps (
+    id SERIAL PRIMARY KEY,
+    email VARCHAR(255) NOT NULL UNIQUE,
+    full_name VARCHAR(120) NOT NULL,
+    hashed_password VARCHAR(255) NOT NULL,
+    otp_hash VARCHAR(128) NOT NULL,
+    expires_at VARCHAR(64) NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS system_settings (
+    setting_key VARCHAR(100) PRIMARY KEY,
+    value_json TEXT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

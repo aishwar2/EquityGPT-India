@@ -6,11 +6,11 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Query
 
-from app.api.deps import get_repo
+from app.api.deps import get_current_user, get_repo
 from app.db.repository import MarketRepository
-from app.services.scanner_engine import scan_stocks
+from app.services.scanner_engine import build_scanner_advisory, scan_stocks
 
-router = APIRouter(prefix="/scanner", tags=["Market Scanner"])
+router = APIRouter(prefix="/scanner", tags=["Market Scanner"], dependencies=[Depends(get_current_user)])
 
 
 @router.get("", summary="Scan Indian stocks using fundamental filters or presets")
@@ -31,7 +31,7 @@ def run_market_scanner(
     max_cmp: float | None = Query(default=None),
     repo: MarketRepository = Depends(get_repo),
 ) -> dict[str, Any]:
-    """Filter and rank NSE stocks by PE, ROE, Debt/Equity, Revenue Growth, Market Cap, or preset."""
+    """Filter and rank NSE/BSE/MCX instruments and generate Buy/Sell-Fast circuit advisory."""
     stocks = repo.list_stocks(limit=200)
     matched = scan_stocks(
         stocks,
@@ -51,5 +51,6 @@ def run_market_scanner(
         "count": len(matched),
         "preset": preset,
         "sectors": repo.list_sectors(),
+        "advisory": build_scanner_advisory(stocks),
         "items": matched,
     }

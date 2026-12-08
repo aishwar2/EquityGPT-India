@@ -7,6 +7,164 @@ from typing import Any
 from app.services.scoring_engine import score_stock
 
 
+def compute_circuit_limits(stock: dict[str, Any]) -> dict[str, Any]:
+    """Calculate daily Lower & Upper Circuit price bands anchored to previous close."""
+    cmp = float(stock.get("cmp", 0.0))
+    prev_close = float(stock.get("prev_close") or cmp or 0.0)
+    exchange = str(stock.get("exchange", "NSE")).upper()
+    mcap_cat = str(stock.get("market_cap_category", "Large Cap")).lower()
+    beta = float(stock.get("beta", 1.0))
+
+    if exchange == "MCX":
+        band_pct = 6.0
+    elif "small" in mcap_cat or beta > 1.35:
+        band_pct = 5.0
+    elif "mid" in mcap_cat:
+        band_pct = 10.0
+    else:
+        band_pct = 10.0
+
+    lower_circuit = round(prev_close * (1.0 - band_pct / 100.0), 2)
+    upper_circuit = round(prev_close * (1.0 + band_pct / 100.0), 2)
+    if cmp > 0 and (cmp > upper_circuit * 1.12 or cmp < lower_circuit * 0.88):
+        lower_circuit = round(cmp * (1.0 - band_pct / 100.0), 2)
+        upper_circuit = round(cmp * (1.0 + band_pct / 100.0), 2)
+    return {
+        "circuit_band_pct": band_pct,
+        "lower_circuit": lower_circuit,
+        "upper_circuit": upper_circuit,
+        "near_upper_circuit": cmp >= upper_circuit * 0.985 if upper_circuit > 0 else False,
+        "near_lower_circuit": cmp <= lower_circuit * 1.015 if lower_circuit > 0 else False,
+    }
+
+
+def _enrich_scanner_row(stock: dict[str, Any]) -> dict[str, Any]:
+    breakdown = score_stock(stock)
+    circuits = compute_circuit_limits(stock)
+    enriched = dict(stock)
+    enriched.update(
+        {
+            "ai_score": breakdown.final_score,
+            "ai_rating": breakdown.rating,
+            "ai_signal": breakdown.signal,
+            "risk_level": breakdown.risk_level,
+            "reasons": breakdown.reasons,
+            **circuits,
+        }
+    )
+    return enriched
+
+
+def build_scanner_advisory(stocks: list[dict[str, Any]]) -> dict[str, Any]:
+    """Build 4+ Buy equity recommendations (with Lower/Upper Circuit) and Sell Fast alerts."""
+    enriched = [
+        _enrich_scanner_row(s)
+        for s in stocks
+        if str(s.get("exchange", "NSE")).upper() != "MCX"
+    ]
+
+    # Top Buy Picks: prioritize BUY signals & highest composite AI score (always 4-5 picks if available)
+    buy_candidates = [s for s in enriched if s["ai_signal"] == "BUY"]
+    buy_candidates.sort(key=lambda s: s["ai_score"], reverse=True)
+    if len(buy_candidates) < 4:
+        seen = {s["ticker"] for s in buy_candidates}
+        fallback = [s for s in sorted(enriched, key=lambda x: x["ai_score"], reverse=True) if s["ticker"] not in seen and s["ai_signal"] != "SELL"]
+        buy_candidates.extend(fallback[: max(0, 4 - len(buy_candidates))])
+
+    buy_picks = []
+    for s in buy_candidates[:5]:
+        reason_text = (s.get("reasons") or ["Strong composite AI fundamentals and technical momentum."])[0]
+        buy_picks.append(
+            {
+                "ticker": s["ticker"],
+                "name": s["name"],
+                "exchange": s.get("exchange", "NSE"),
+                "sector": s["sector"],
+                "cmp": s["cmp"],
+                "prev_close": s["prev_close"],
+                "day_change_pct": s["day_change_pct"],
+                "lower_circuit": s["lower_circuit"],
+                "upper_circuit": s["upper_circuit"],
+                "circuit_band_pct": s["circuit_band_pct"],
+                "ai_score": s["ai_score"],
+                "ai_rating": s["ai_rating"],
+                "risk_level": s["risk_level"],
+                "reason": reason_text,
+            }
+        )
+
+    # Sell Fast / Exit Alerts: rank by exit urgency (SELL signal, weak AI score, below DMA, high risk, negative day momentum)
+    def _sell_urgency(s: dict[str, Any]) -> float:
+        urgency = 100.0 - float(s["ai_score"])
+        if s["ai_signal"] == "SELL":
+            urgency += 30.0
+        elif s["ai_rating"] == "Reduce":
+            urgency += 18.0
+        if float(s["cmp"]) < float(s.get("dma_50", s["cmp"])):
+            urgency += 10.0
+        if float(s["cmp"]) < float(s.get("dma_200", s["cmp"])):
+            urgency += 12.0
+        if float(s["day_change_pct"]) < 0:
+            urgency += abs(float(s["day_change_pct"])) * 2.5
+        if float(s.get("rsi_14", 50.0)) >= 76.0:
+            urgency += 8.0
+        return urgency
+
+    buy_tickers = {p["ticker"] for p in buy_picks}
+    sell_pool = [s for s in enriched if s["ticker"] not in buy_tickers]
+    sell_pool.sort(key=_sell_urgency, reverse=True)
+
+    sell_fast_picks = []
+    for s in sell_pool[:4]:
+        if s["ai_signal"] == "SELL":
+            urgency_label = "Sell Fast"
+        elif s["ai_rating"] == "Reduce" or float(s["ai_score"]) < 52:
+            urgency_label = "Exit Alert"
+        elif float(s.get("rsi_14", 50.0)) >= 75:
+            urgency_label = "Book Profits Fast"
+        else:
+            urgency_label = "Reduce / Watch"
+
+        sell_reasons: list[str] = []
+        if float(s["cmp"]) < float(s.get("dma_50", s["cmp"])):
+            sell_reasons.append("Trading below 50-DMA")
+        if float(s["cmp"]) < float(s.get("dma_200", s["cmp"])):
+            sell_reasons.append("Below 200-DMA trend")
+        if float(s.get("pe_ratio", 0.0)) > 55 or float(s.get("pe_ratio", 1.0)) <= 0:
+            sell_reasons.append(f"Valuation stress ({s['pe_ratio']:.1f}x PE)")
+        if float(s.get("debt_to_equity", 0.0)) > 1.0:
+            sell_reasons.append(f"High leverage ({s['debt_to_equity']:.2f}x D/E)")
+        if float(s.get("day_change_pct", 0.0)) < -0.5:
+            sell_reasons.append(f"Selling pressure ({s['day_change_pct']:+.2f}% today)")
+        if not sell_reasons:
+            sell_reasons.append((s.get("reasons") or ["Lower relative AI conviction vs top Buy peers."])[-1])
+
+        sell_fast_picks.append(
+            {
+                "ticker": s["ticker"],
+                "name": s["name"],
+                "exchange": s.get("exchange", "NSE"),
+                "sector": s["sector"],
+                "cmp": s["cmp"],
+                "prev_close": s["prev_close"],
+                "day_change_pct": s["day_change_pct"],
+                "lower_circuit": s["lower_circuit"],
+                "upper_circuit": s["upper_circuit"],
+                "circuit_band_pct": s["circuit_band_pct"],
+                "ai_score": s["ai_score"],
+                "ai_rating": s["ai_rating"],
+                "urgency": urgency_label,
+                "reason": " · ".join(sell_reasons[:2]),
+            }
+        )
+
+    return {
+        "buy_picks": buy_picks,
+        "sell_fast_picks": sell_fast_picks,
+        "note": "Circuit bands are algorithmic estimates anchored to previous close (±5%/±10% equities, ±6% MCX); verify exchange-notified bands before placing orders.",
+    }
+
+
 def scan_stocks(
     stocks: list[dict[str, Any]],
     *,
@@ -77,12 +235,14 @@ def scan_stocks(
                 continue
 
         breakdown = score_stock(stock)
+        circuits = compute_circuit_limits(stock)
         enriched = dict(stock)
         enriched.update(
             {
                 "ai_score": breakdown.final_score,
                 "ai_rating": breakdown.rating,
                 "ai_signal": breakdown.signal,
+                **circuits,
             }
         )
         results.append(enriched)

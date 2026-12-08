@@ -19,17 +19,17 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       destructive: "bg-rose-500 text-white hover:bg-rose-600",
     };
     const sizes: Record<string, string> = {
-      sm: "h-8 px-3 text-xs rounded-lg",
-      md: "h-10 px-4 text-sm rounded-xl",
-      lg: "h-11 px-6 text-sm rounded-xl",
-      icon: "h-9 w-9 rounded-xl",
+      sm: "h-9 sm:h-8 px-3 text-xs rounded-lg",
+      md: "h-11 sm:h-10 px-4 text-sm rounded-xl",
+      lg: "h-12 sm:h-11 px-6 text-sm rounded-xl",
+      icon: "h-10 w-10 sm:h-9 sm:w-9 rounded-xl",
     };
 
     return (
       <button
         ref={ref}
         className={cn(
-          "inline-flex items-center justify-center gap-2 transition-all duration-150 disabled:opacity-50 disabled:pointer-events-none active:scale-[0.98]",
+          "inline-flex items-center justify-center gap-2 whitespace-nowrap transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60 disabled:opacity-50 disabled:pointer-events-none active:scale-[0.98]",
           variants[variant],
           sizes[size],
           className

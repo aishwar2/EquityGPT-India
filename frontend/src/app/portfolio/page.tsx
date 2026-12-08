@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   FileSpreadsheet,
   Plus,
+  RefreshCw,
   Trash2,
   Upload,
 } from "lucide-react";
@@ -36,6 +37,8 @@ export default function PortfolioPage() {
   const [qty, setQty] = useState("");
   const [buyPrice, setBuyPrice] = useState("");
   const [loading, setLoading] = useState(true);
+  const [analyzingCsv, setAnalyzingCsv] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function loadPortfolio() {
@@ -57,12 +60,28 @@ export default function PortfolioPage() {
 
   async function handleCsvUpload(text: string) {
     setError(null);
+    setAnalyzingCsv(true);
     try {
       const res = await marketApi.uploadPortfolioCsv(text);
       setData(res);
       setShowCsvBox(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Invalid CSV format");
+    } finally {
+      setAnalyzingCsv(false);
+    }
+  }
+
+  async function handleSyncPortfolio() {
+    setError(null);
+    setSyncing(true);
+    try {
+      const res = await marketApi.syncPortfolio();
+      setData(res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to refresh portfolio prices");
+    } finally {
+      setSyncing(false);
     }
   }
 
@@ -70,6 +89,7 @@ export default function PortfolioPage() {
     const file = e.target.files?.[0];
     if (!file) return;
     const text = await file.text();
+    e.target.value = "";
     setCsvText(text);
     await handleCsvUpload(text);
   }
@@ -110,11 +130,20 @@ export default function PortfolioPage() {
         </div>
 
         <div className="flex flex-wrap gap-2">
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={handleSyncPortfolio}
+            disabled={syncing || analyzingCsv || loading}
+          >
+            <RefreshCw className={cn("h-3.5 w-3.5", syncing && "animate-spin")} />
+            {syncing ? "Syncing Prices..." : "Sync Live Prices"}
+          </Button>
           <label className="cursor-pointer">
-            <input type="file" accept=".csv,text/csv" className="hidden" onChange={handleFileSelect} />
+            <input type="file" accept=".csv,.tsv,.txt,text/csv" className="hidden" onChange={handleFileSelect} />
             <span className="inline-flex h-9 items-center gap-2 rounded-xl border border-border bg-secondary px-3.5 text-xs font-semibold hover:bg-secondary/80">
               <Upload className="h-3.5 w-3.5" />
-              Import .CSV File
+              {analyzingCsv ? "Importing..." : "Import .CSV File"}
             </span>
           </label>
           <Button variant="secondary" size="sm" onClick={() => setShowCsvBox((v) => !v)}>
@@ -139,8 +168,8 @@ export default function PortfolioPage() {
             className="w-full rounded-xl border border-border bg-background/70 p-3 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
           />
           <div className="flex justify-end">
-            <Button size="sm" onClick={() => handleCsvUpload(csvText)}>
-              Analyze &amp; Save Portfolio
+            <Button size="sm" disabled={analyzingCsv} onClick={() => handleCsvUpload(csvText)}>
+              {analyzingCsv ? "Resolving Live Quotes & Analyzing..." : "Analyze & Save Portfolio"}
             </Button>
           </div>
         </Card>
@@ -157,19 +186,19 @@ export default function PortfolioPage() {
       {data && !loading && (
         <>
           {/* KPI Summary Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             <Card>
-              <p className="text-xs text-muted-foreground">Current Portfolio Value</p>
-              <p className="mt-1.5 text-2xl font-bold font-mono">{formatINR(data.current_value)}</p>
-              <p className="mt-1 text-xs text-muted-foreground font-mono">
+              <p className="text-[11px] sm:text-xs text-muted-foreground">Current Value</p>
+              <p className="mt-1.5 text-lg sm:text-2xl font-bold font-mono truncate">{formatINR(data.current_value)}</p>
+              <p className="mt-1 text-[11px] sm:text-xs text-muted-foreground font-mono truncate">
                 Invested: {formatINR(data.total_invested)}
               </p>
             </Card>
             <Card>
-              <p className="text-xs text-muted-foreground">Total Profit &amp; Loss</p>
+              <p className="text-[11px] sm:text-xs text-muted-foreground">Total P&amp;L</p>
               <p
                 className={cn(
-                  "mt-1.5 text-2xl font-bold font-mono",
+                  "mt-1.5 text-lg sm:text-2xl font-bold font-mono truncate",
                   data.total_pnl >= 0 ? "text-emerald-400" : "text-rose-400"
                 )}
               >
@@ -177,28 +206,28 @@ export default function PortfolioPage() {
               </p>
               <p
                 className={cn(
-                  "mt-1 text-xs font-mono font-semibold",
+                  "mt-1 text-[11px] sm:text-xs font-mono font-semibold truncate",
                   data.total_pnl_pct >= 0 ? "text-emerald-400" : "text-rose-400"
                 )}
               >
-                {formatSignedPct(data.total_pnl_pct)} overall · Day {formatSignedPct(data.day_pnl_pct)}
+                {formatSignedPct(data.total_pnl_pct)} · Day {formatSignedPct(data.day_pnl_pct)}
               </p>
             </Card>
             <Card>
-              <p className="text-xs text-muted-foreground">Diversification Score</p>
-              <p className="mt-1.5 text-2xl font-bold font-mono text-blue-400">
+              <p className="text-[11px] sm:text-xs text-muted-foreground">Diversification</p>
+              <p className="mt-1.5 text-lg sm:text-2xl font-bold font-mono text-blue-400">
                 {data.diversification_score.toFixed(1)} / 100
               </p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                {data.holdings.length} stocks across {data.sector_allocation.length} sectors
+              <p className="mt-1 text-[11px] sm:text-xs text-muted-foreground">
+                {data.holdings.length} stocks · {data.sector_allocation.length} sectors
               </p>
             </Card>
             <Card>
-              <p className="text-xs text-muted-foreground">Portfolio Risk Score</p>
-              <p className="mt-1.5 text-2xl font-bold font-mono text-amber-400">
+              <p className="text-[11px] sm:text-xs text-muted-foreground">Risk Score</p>
+              <p className="mt-1.5 text-lg sm:text-2xl font-bold font-mono text-amber-400">
                 {data.risk_score.toFixed(1)} / 100
               </p>
-              <p className="mt-1 text-xs font-semibold text-amber-400">{data.risk_level} Risk Profile</p>
+              <p className="mt-1 text-[11px] sm:text-xs font-semibold text-amber-400">{data.risk_level} Risk</p>
             </Card>
           </div>
 
@@ -228,7 +257,7 @@ export default function PortfolioPage() {
                   {data.overexposure_alerts.map((alert, i) => (
                     <div
                       key={i}
-                      className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-300"
+                      className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-300"
                     >
                       {alert}
                     </div>
@@ -251,11 +280,12 @@ export default function PortfolioPage() {
               {/* Quick Add Holding Form */}
               <form onSubmit={handleAddHolding} className="pt-2 border-t border-border">
                 <p className="text-xs font-semibold mb-2">Add / Average Holding</p>
-                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   <Input
                     placeholder="Ticker (TCS)"
                     value={ticker}
                     onChange={(e) => setTicker(e.target.value.toUpperCase())}
+                    className="col-span-2 sm:col-span-1"
                     required
                   />
                   <Input
@@ -274,7 +304,7 @@ export default function PortfolioPage() {
                     onChange={(e) => setBuyPrice(e.target.value)}
                     required
                   />
-                  <Button type="submit" size="md" className="col-span-3 sm:col-span-1">
+                  <Button type="submit" size="md" className="col-span-2 sm:col-span-1">
                     <Plus className="h-4 w-4" /> Add
                   </Button>
                 </div>
@@ -282,12 +312,70 @@ export default function PortfolioPage() {
             </Card>
           </div>
 
-          {/* Holdings Table */}
+          {/* Holdings Breakdown */}
           <Card>
             <CardHeader>
               <CardTitle className="text-base">Holdings Breakdown</CardTitle>
             </CardHeader>
-            <div className="overflow-x-auto">
+
+            {/* Mobile Card List */}
+            <div className="space-y-3 md:hidden">
+              {data.holdings.map((h) => (
+                <div
+                  key={h.ticker}
+                  className="rounded-xl border border-border/80 bg-background/40 p-3.5 space-y-2.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <Link href={`/analysis?ticker=${h.ticker}`} className="font-bold hover:text-emerald-400">
+                          {h.ticker}
+                        </Link>
+                        <Badge tone={ratingTone(h.ai_rating)}>{h.ai_rating}</Badge>
+                      </div>
+                      <p className="text-xs text-muted-foreground">{h.sector}</p>
+                    </div>
+                    <button
+                      onClick={() => handleDelete(h.ticker)}
+                      className="rounded-lg p-2 text-muted-foreground hover:bg-rose-500/15 hover:text-rose-400"
+                      title={`Remove ${h.ticker}`}
+                      aria-label={`Remove ${h.ticker}`}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <div>
+                      <p className="text-muted-foreground">Current Value</p>
+                      <p className="font-mono font-semibold">{formatINR(h.current_value)}</p>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-muted-foreground">P&amp;L</p>
+                      <p
+                        className={cn(
+                          "font-mono font-semibold",
+                          h.pnl >= 0 ? "text-emerald-400" : "text-rose-400"
+                        )}
+                      >
+                        {formatINR(h.pnl)} ({formatSignedPct(h.pnl_pct)})
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-border/60 flex items-center justify-between text-[11px] font-mono text-muted-foreground">
+                    <span>
+                      Qty {h.quantity} · Avg {formatINR(h.buy_price)}
+                    </span>
+                    <span>
+                      CMP {formatINR(h.cmp)} · {h.weight_pct.toFixed(1)}%
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-border text-left text-xs text-muted-foreground">
@@ -309,7 +397,10 @@ export default function PortfolioPage() {
                         <Link href={`/analysis?ticker=${h.ticker}`} className="font-bold hover:text-emerald-400">
                           {h.ticker}
                         </Link>
-                        <p className="text-xs text-muted-foreground">{h.sector}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {h.name !== h.ticker ? `${h.name} · ` : ""}
+                          {h.sector}
+                        </p>
                       </td>
                       <td className="py-3 text-right font-mono">{h.quantity}</td>
                       <td className="py-3 text-right font-mono">{formatINR(h.buy_price)}</td>

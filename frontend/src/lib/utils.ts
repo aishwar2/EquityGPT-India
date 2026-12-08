@@ -28,10 +28,27 @@ export function formatSignedPct(value: number): string {
 export function ratingTone(rating?: string): string {
   const key = (rating || "").toLowerCase();
   if (key.includes("strong buy") || key === "buy" || key === "bullish" || key === "low risk") {
-    return "bg-emerald-500/15 text-emerald-500 border-emerald-500/30";
+    return "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30";
   }
   if (key === "hold" || key === "neutral" || key === "medium risk") {
-    return "bg-amber-500/15 text-amber-500 border-amber-500/30";
+    return "bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30";
   }
-  return "bg-rose-500/15 text-rose-500 border-rose-500/30";
+  return "bg-rose-500/15 text-rose-700 dark:text-rose-400 border-rose-500/30";
+}
+
+export function allotmentTone(chance?: string): string {
+  const key = (chance || "medium").toLowerCase();
+  if (key === "high") {
+    return "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/35";
+  }
+  if (key === "low") {
+    return "bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/35";
+  }
+  return "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35";
+}
+
+export function formatUserHandle(identifier?: string | null): string {
+  const clean = (identifier || "").trim();
+  if (!clean) return "";
+  return clean.includes("@") ? clean : `@${clean}`;
 }

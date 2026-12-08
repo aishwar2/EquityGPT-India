@@ -17,9 +17,9 @@ export default function SettingsPage() {
     setTheme,
     user,
     setAuth,
+    logout,
     selectedModel,
     setSelectedModel,
-    setAuthModalOpen,
   } = useAppStore();
   const [riskProfile, setRiskProfile] = useState<"conservative" | "moderate" | "aggressive">(
     user?.risk_profile || "moderate"
@@ -169,7 +169,7 @@ export default function SettingsPage() {
               onChange={(e) =>
                 setRiskProfile(e.target.value as "conservative" | "moderate" | "aggressive")
               }
-              className="mt-1.5 h-10 w-full rounded-xl border border-border bg-background/70 px-3 text-sm"
+              className="mt-1.5 h-11 sm:h-10 w-full rounded-xl border border-border bg-background/70 px-3 text-base sm:text-sm"
             >
               <option value="conservative">Conservative (Capital Preservation)</option>
               <option value="moderate">Moderate (Balanced Growth)</option>
@@ -190,30 +190,26 @@ export default function SettingsPage() {
           <CardHeader className="mb-0">
             <CardTitle className="text-base flex items-center gap-2">
               <User className="h-4 w-4 text-emerald-400" />
-              Authentication &amp; OAuth
+              Authorized Session
             </CardTitle>
           </CardHeader>
-          {user ? (
-            <div className="space-y-1.5 text-sm">
+          {user && (
+            <div className="space-y-2 text-sm">
               <p>
                 <span className="text-muted-foreground">Name:</span> <strong>{user.full_name}</strong>
               </p>
               <p>
-                <span className="text-muted-foreground">Email:</span> <strong>{user.email}</strong>
+                <span className="text-muted-foreground">Username:</span> <strong>{user.email}</strong>
               </p>
               <p>
-                <span className="text-muted-foreground">Provider:</span>{" "}
-                <Badge className="uppercase">{user.auth_provider}</Badge>
+                <span className="text-muted-foreground">Access Policy:</span>{" "}
+                <Badge className="uppercase">{user.auth_provider} · Authorized Only</Badge>
               </p>
-            </div>
-          ) : (
-            <div className="space-y-2">
-              <p className="text-xs text-muted-foreground">
-                Currently exploring as Demo Workspace. Sign in with JWT or Google OAuth to persist custom accounts.
-              </p>
-              <Button size="sm" variant="secondary" onClick={() => setAuthModalOpen(true)}>
-                Open Sign In / OAuth
-              </Button>
+              <div className="pt-1">
+                <Button size="sm" variant="secondary" onClick={logout}>
+                  Sign Out
+                </Button>
+              </div>
             </div>
           )}
         </Card>

@@ -18,6 +18,7 @@ from app.core.security import (
     generate_csrf_token,
     hash_password,
     normalize_ticker,
+    parse_symbol_and_exchange,
     sanitize_text,
     verify_csrf_token,
     verify_password,
@@ -53,8 +54,14 @@ class TestSecurityUtils(unittest.TestCase):
 
         self.assertEqual(normalize_ticker("reliance.ns"), "RELIANCE")
         self.assertEqual(normalize_ticker("M&M"), "M&M")
+        self.assertEqual(parse_symbol_and_exchange("RELIANCE.BO"), ("RELIANCE", "BSE"))
+        self.assertEqual(parse_symbol_and_exchange("NSE:WIPRO"), ("WIPRO", "NSE"))
+        self.assertEqual(parse_symbol_and_exchange("MCX:GOLD"), ("GOLD", "MCX"))
+        self.assertEqual(parse_symbol_and_exchange("500325", "BSE"), ("500325", "BSE"))
         with self.assertRaises(ValueError):
             normalize_ticker("RELIANCE; DROP TABLE stocks;--")
+        with self.assertRaises(ValueError):
+            parse_symbol_and_exchange("WIPRO", "INVALID")
 
     def test_csrf_token_generation_and_verification(self) -> None:
         token = generate_csrf_token()

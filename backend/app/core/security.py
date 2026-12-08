@@ -19,6 +19,8 @@ _SCRIPT_TAG_RE = re.compile(r"<\s*script[^>]*>.*?<\s*/\s*script\s*>", re.IGNOREC
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _JS_URI_RE = re.compile(r"(javascript|data|vbscript)\s*:", re.IGNORECASE)
 _TICKER_RE = re.compile(r"^[A-Z0-9&.\-]{1,20}$")
+_MARKET_SYMBOL_RE = re.compile(r"^[A-Z0-9&.\-]{1,24}$")
+_VALID_EXCHANGES = {"AUTO", "NSE", "BSE", "MCX"}
 
 
 def hash_password(password: str) -> str:
@@ -107,6 +109,34 @@ def normalize_ticker(ticker: str) -> str:
     if not _TICKER_RE.match(candidate):
         raise ValueError("Invalid ticker symbol. Use 1-20 alphanumeric characters (A-Z, 0-9, &, ., -).")
     return candidate
+
+
+def parse_symbol_and_exchange(raw_symbol: str, exchange: str | None = None) -> tuple[str, str]:
+    """Parse ticker/commodity symbol and target exchange (AUTO | NSE | BSE | MCX)."""
+    exch = (exchange or "AUTO").strip().upper()
+    if exch not in _VALID_EXCHANGES:
+        raise ValueError("Exchange must be one of AUTO, NSE, BSE, or MCX.")
+
+    candidate = (raw_symbol or "").strip().upper()
+    if ":" in candidate:
+        prefix, rest = candidate.split(":", 1)
+        if prefix in {"NSE", "BSE", "MCX"} and rest:
+            exch = prefix
+            candidate = rest.strip()
+
+    if candidate.endswith(".NS"):
+        exch = "NSE" if exch == "AUTO" else exch
+        candidate = candidate[:-3]
+    elif candidate.endswith(".BO"):
+        exch = "BSE" if exch == "AUTO" else exch
+        candidate = candidate[:-3]
+    elif candidate.endswith(".MCX"):
+        exch = "MCX" if exch == "AUTO" else exch
+        candidate = candidate[:-4]
+
+    if not _MARKET_SYMBOL_RE.match(candidate):
+        raise ValueError("Invalid symbol. Use 1-24 valid characters (A-Z, 0-9, &, ., -).")
+    return candidate, exch
 
 
 def generate_csrf_token() -> str:

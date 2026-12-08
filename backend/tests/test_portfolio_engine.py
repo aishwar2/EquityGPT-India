@@ -24,6 +24,14 @@ class TestPortfolioEngine(unittest.TestCase):
         self.assertEqual(rel["quantity"], 20.0)
         self.assertEqual(rel["buy_price"], 1250.0)
 
+        # Broker export headers, BOM, currency symbol, and TSV delimiter
+        broker_tsv = "\ufeffSymbol\tQuantity\tAvg. Cost\nANLON\t45657\t₹12.96\nOPTIEMUS.NS\t2805\t370.97\n"
+        parsed_tsv = parse_portfolio_csv(broker_tsv)
+        self.assertEqual(len(parsed_tsv), 2)
+        self.assertEqual(parsed_tsv[0]["ticker"], "ANLON")
+        self.assertEqual(parsed_tsv[0]["buy_price"], 12.96)
+        self.assertEqual(parsed_tsv[1]["ticker"], "OPTIEMUS")
+
     def test_parse_invalid_csv_raises_value_error(self) -> None:
         with self.assertRaises(ValueError):
             parse_portfolio_csv("")

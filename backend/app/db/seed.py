@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.core.security import hash_password
@@ -1197,10 +1197,12 @@ def seed_database(db: DatabaseManager) -> None:
                 ),
             )
 
-    # 3. Seed Market News
+    # 3. Seed Market News (dated today as initial offline fallback)
     existing_news = db.execute_one("SELECT COUNT(*) AS cnt FROM market_news")
     if not existing_news or int(existing_news["cnt"]) == 0:
-        for news in SEED_NEWS:
+        base_now = datetime.now(UTC)
+        for idx, news in enumerate(SEED_NEWS):
+            dynamic_pub = (base_now - timedelta(minutes=idx * 25)).isoformat()
             db.execute_write(
                 """
                 INSERT INTO market_news (
@@ -1217,22 +1219,32 @@ def seed_database(db: DatabaseManager) -> None:
                     news["sentiment"],
                     news["sentiment_score"],
                     news["related_tickers"],
-                    news["published_at"],
+                    dynamic_pub,
                 ),
             )
 
-    # 4. Seed Demo Investor Account, Default Portfolio, & Watchlist
-    demo_user = repo.get_user_by_email("demo@marketmitra.ai")
-    if not demo_user:
-        demo_user = repo.create_user(
-            email="demo@marketmitra.ai",
-            full_name="Aarav Mehta (Demo Investor)",
-            hashed_password=hash_password("MarketMitra@2026"),
+    # 4. Deactivate any legacy demo account & enforce primary admin (aishwar only)
+    db.execute_write(
+        "UPDATE users SET is_active = 0 WHERE LOWER(email) = ?",
+        ("demo@marketmitra.ai",),
+    )
+    db.execute_write(
+        "UPDATE users SET is_admin = 0 WHERE LOWER(email) != ?",
+        ("aishwar",),
+    )
+
+    authorized_user = repo.get_user_by_email("aishwar")
+    if not authorized_user:
+        authorized_user = repo.create_user(
+            email="aishwar",
+            full_name="Aishwar",
+            hashed_password=hash_password("25393165"),
             auth_provider="local",
             preferred_model="llama3.2",
             risk_profile="moderate",
+            is_admin=True,
         )
-        portfolio = repo.get_or_create_default_portfolio(demo_user["id"])
+        portfolio = repo.get_or_create_default_portfolio(authorized_user["id"])
         repo.replace_portfolio_holdings(
             portfolio["id"],
             [
@@ -1250,4 +1262,9 @@ def seed_database(db: DatabaseManager) -> None:
             ("RVNL", 520.0, "Railway capex play"),
             ("ICICIBANK", 1450.0, "Consistent private banking leader"),
         ]:
-            repo.add_to_watchlist(demo_user["id"], ticker, target_price=target, notes=note)
+            repo.add_to_watchlist(authorized_user["id"], ticker, target_price=target, notes=note)
+    elif not authorized_user.get("is_admin"):
+        db.execute_write(
+            "UPDATE users SET is_admin = 1 WHERE id = ?",
+            (int(authorized_user["id"]),),
+        )

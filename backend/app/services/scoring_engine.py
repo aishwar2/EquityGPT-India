@@ -43,6 +43,32 @@ def compute_fundamental_score(stock: dict[str, Any]) -> tuple[float, list[str]]:
     reasons: list[str] = []
     score = 50.0
 
+    exchange = str(stock.get("exchange", "NSE")).upper()
+    sector = str(stock.get("sector", "")).lower()
+    if exchange == "MCX" or "commodit" in sector:
+        cmp = float(stock.get("cmp", 100.0))
+        low_52w = float(stock.get("low_52w", cmp * 0.8))
+        high_52w = max(float(stock.get("high_52w", cmp * 1.2)), low_52w + 1.0)
+        range_pos = (cmp - low_52w) / (high_52w - low_52w)
+        vol_ratio = float(stock.get("volume_ratio", 1.0))
+
+        if 0.35 <= range_pos <= 0.85:
+            score += 14
+            reasons.append("MCX benchmark trading in healthy institutional accumulation band of its 52-week range.")
+        elif range_pos > 0.85:
+            score += 8
+            reasons.append("Strong macro demand momentum pushing commodity near 52-week highs.")
+        else:
+            score += 4
+            reasons.append("Commodity trading near lower 52-week support zone with mean-reversion potential.")
+
+        if vol_ratio >= 1.1:
+            score += 8
+            reasons.append(f"Active MCX/global futures liquidity (volume ratio {vol_ratio:.2f}x).")
+        else:
+            score += 4
+        return _clamp(score), reasons
+
     pe = float(stock.get("pe_ratio", 25.0))
     sector_pe = max(float(stock.get("sector_pe", 24.0)), 1.0)
     roe = float(stock.get("roe", 12.0))
@@ -51,7 +77,6 @@ def compute_fundamental_score(stock: dict[str, Any]) -> tuple[float, list[str]]:
     promoter = float(stock.get("promoter_holding", 40.0))
     fii = float(stock.get("fii_holding", 15.0))
     dii = float(stock.get("dii_holding", 15.0))
-    sector = str(stock.get("sector", "")).lower()
 
     # Valuation relative to sector PE
     pe_ratio_rel = pe / sector_pe if pe > 0 else 2.5
@@ -169,6 +194,21 @@ def compute_growth_score(stock: dict[str, Any]) -> tuple[float, list[str]]:
     reasons: list[str] = []
     score = 45.0
 
+    exchange = str(stock.get("exchange", "NSE")).upper()
+    sector = str(stock.get("sector", "")).lower()
+    if exchange == "MCX" or "commodit" in sector:
+        cmp = float(stock.get("cmp", 100.0))
+        dma_50 = max(float(stock.get("dma_50", cmp)), 1.0)
+        dma_200 = max(float(stock.get("dma_200", cmp)), 1.0)
+        trend_pct = ((cmp - dma_200) / dma_200) * 100.0
+        short_pct = ((cmp - dma_50) / dma_50) * 100.0
+        score = 55.0 + min(25.0, max(-20.0, trend_pct * 1.1 + short_pct * 0.6))
+        if trend_pct >= 8:
+            reasons.append(f"Strong multi-month commodity uptrend (+{trend_pct:.1f}% above 200-DMA).")
+        elif trend_pct <= -8:
+            reasons.append(f"Bearish macro cycle ({trend_pct:.1f}% below 200-DMA).")
+        return _clamp(score), reasons
+
     rev_g = float(stock.get("revenue_growth_yoy", 10.0))
     prof_g = float(stock.get("profit_growth_yoy", 10.0))
     pe = float(stock.get("pe_ratio", 25.0))
@@ -215,8 +255,9 @@ def compute_risk_score(stock: dict[str, Any]) -> tuple[float, str, list[str]]:
     mcap_cat = str(stock.get("market_cap_category", "Large Cap")).lower()
     sector = str(stock.get("sector", "")).lower()
 
+    is_commodity = str(stock.get("exchange", "NSE")).upper() == "MCX" or "commodit" in sector
     is_financial = any(k in sector for k in ("bank", "finance", "nbfc", "insurance"))
-    if not is_financial:
+    if not is_financial and not is_commodity:
         if debt_eq > 1.2:
             risk += 22
             reasons.append(f"Balance-sheet leverage risk (Debt/Equity {debt_eq:.2f}x).")
@@ -231,7 +272,7 @@ def compute_risk_score(stock: dict[str, Any]) -> tuple[float, str, list[str]]:
     elif beta < 0.85:
         risk -= 6
 
-    if pe > 55 or pe <= 0:
+    if not is_commodity and (pe > 55 or pe <= 0):
         risk += 14
         reasons.append(f"Valuation compression risk at {pe:.1f}x PE.")
 
@@ -240,7 +281,15 @@ def compute_risk_score(stock: dict[str, Any]) -> tuple[float, str, list[str]]:
         risk += 12
         reasons.append(f"Stock is {drawdown:.1f}% below its 52-week high, reflecting drawdown pressure.")
 
-    if "small" in mcap_cat:
+    if is_commodity:
+        low_52w = max(float(stock.get("low_52w", cmp)), 1.0)
+        swing_pct = ((high_52w - low_52w) / low_52w) * 100.0
+        if swing_pct > 45:
+            risk += 14
+            reasons.append(f"High commodity volatility (52-week range {swing_pct:.0f}%).")
+        else:
+            risk += 4
+    elif "small" in mcap_cat:
         risk += 12
     elif "mid" in mcap_cat:
         risk += 5

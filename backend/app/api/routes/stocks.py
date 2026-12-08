@@ -7,14 +7,16 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from app.api.deps import get_repo
+from app.api.deps import get_current_user, get_repo
 from app.core.cache import get_cache
 from app.core.security import normalize_ticker
 from app.db.repository import MarketRepository
 from app.services.ipo_engine import evaluate_ipo
+from app.services.live_market_sync import LiveMarketSyncService
+from app.services.news_engine import NewsEngine, ist_today_bounds
 from app.services.scoring_engine import score_stock
 
-router = APIRouter(tags=["Stocks & Market Pulse"])
+router = APIRouter(tags=["Stocks & Market Pulse"], dependencies=[Depends(get_current_user)])
 
 
 @router.get("/stocks", summary="List and search NSE/BSE stocks")
@@ -52,6 +54,19 @@ def list_stocks(
     return result
 
 
+@router.get("/stocks/search", summary="Search stocks and commodities across NSE, BSE, and MCX")
+async def search_stocks_universe(
+    q: str = Query(..., min_length=1, max_length=80, description="Ticker, company name, or MCX commodity"),
+    exchange: str = Query(default="ALL", description="ALL | NSE | BSE | MCX"),
+    limit: int = Query(default=15, ge=1, le=30),
+    repo: MarketRepository = Depends(get_repo),
+) -> dict[str, Any]:
+    """Search local tracked stocks plus live NSE (.NS), BSE (.BO), and MCX instruments."""
+    service = LiveMarketSyncService(repo)
+    items = await service.search_universe(q, exchange=exchange, limit=limit)
+    return {"count": len(items), "query": q, "exchange": exchange.upper(), "items": items}
+
+
 @router.get("/stocks/{ticker}", summary="Get single stock quote & metrics")
 def get_stock(ticker: str, repo: MarketRepository = Depends(get_repo)) -> dict[str, Any]:
     """Fetch fundamental, technical, and shareholding metrics for a single NSE/BSE ticker."""
@@ -74,12 +89,16 @@ def get_stock(ticker: str, repo: MarketRepository = Depends(get_repo)) -> dict[s
 
 
 @router.get("/dashboard", summary="Market Pulse Dashboard Overview")
-def dashboard_overview(repo: MarketRepository = Depends(get_repo)) -> dict[str, Any]:
-    """Return Indian market indices, top AI picks, gainers, sector heatmap, IPO highlights, and news."""
+async def dashboard_overview(repo: MarketRepository = Depends(get_repo)) -> dict[str, Any]:
+    """Return Indian market indices, top AI picks, gainers, sector heatmap, IPO highlights, and today's news."""
+    today_str, today_start_utc = ist_today_bounds()
     cache = get_cache()
-    cached = cache.get_json("dashboard:overview")
+    cache_key = f"dashboard:overview:{today_str}"
+    cached = cache.get_json(cache_key)
     if cached is not None:
         return cached
+
+    await NewsEngine(repo).ensure_todays_news()
 
     stocks = repo.list_stocks(limit=100)
     scored = []
@@ -109,7 +128,7 @@ def dashboard_overview(repo: MarketRepository = Depends(get_repo)) -> dict[str, 
     ]
 
     ipos = [evaluate_ipo(i) for i in repo.list_ipos() if i["status"] == "open"][:3]
-    news = repo.list_news(limit=4)
+    news = repo.list_news(limit=4, published_after=today_start_utc) or repo.list_news(limit=4)
 
     payload = {
         "indices": indices,
@@ -125,5 +144,5 @@ def dashboard_overview(repo: MarketRepository = Depends(get_repo)) -> dict[str, 
         "open_ipos": ipos,
         "latest_news": news,
     }
-    cache.set_json("dashboard:overview", payload, ttl_seconds=45)
+    cache.set_json(cache_key, payload, ttl_seconds=45)
     return payload

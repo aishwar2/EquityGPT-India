@@ -87,6 +87,14 @@ class Settings:
     )
     enable_live_rss: bool = os.getenv("ENABLE_LIVE_RSS", "false").lower() == "true"
 
+    # SMTP Email Delivery for Registration OTP
+    smtp_host: str = os.getenv("SMTP_HOST", "")
+    smtp_port: int = int(os.getenv("SMTP_PORT", "587"))
+    smtp_user: str = os.getenv("SMTP_USER", "")
+    smtp_password: str = os.getenv("SMTP_PASSWORD", "")
+    smtp_from: str = os.getenv("SMTP_FROM", os.getenv("SMTP_USER", "noreply@marketmitra.ai"))
+    smtp_use_tls: bool = os.getenv("SMTP_USE_TLS", "true").lower() == "true"
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:

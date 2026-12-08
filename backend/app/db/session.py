@@ -23,6 +23,16 @@ CREATE TABLE IF NOT EXISTS users (
     preferred_model TEXT NOT NULL DEFAULT 'llama3.2',
     risk_profile TEXT NOT NULL DEFAULT 'moderate',
     is_active INTEGER NOT NULL DEFAULT 1,
+    is_admin INTEGER NOT NULL DEFAULT 0,
+    email_verified INTEGER NOT NULL DEFAULT 1,
+    eod_alerts_enabled INTEGER NOT NULL DEFAULT 0,
+    alert_email TEXT NOT NULL DEFAULT '',
+    alert_send_time_ist TEXT NOT NULL DEFAULT '15:45',
+    last_eod_alert_date TEXT NOT NULL DEFAULT '',
+    ipo_alerts_enabled INTEGER NOT NULL DEFAULT 0,
+    ipo_alert_email TEXT NOT NULL DEFAULT '',
+    last_ipo_alert_digest TEXT NOT NULL DEFAULT '',
+    last_ipo_alert_at TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
 );
 
@@ -112,6 +122,8 @@ CREATE TABLE IF NOT EXISTS ipo (
     lot_size INTEGER NOT NULL,
     issue_size_cr REAL NOT NULL,
     gmp REAL NOT NULL DEFAULT 0.0,
+    prev_gmp REAL NOT NULL DEFAULT 0.0,
+    gmp_updated_at TEXT NOT NULL DEFAULT '',
     qib_subscription REAL NOT NULL DEFAULT 0.0,
     nii_subscription REAL NOT NULL DEFAULT 0.0,
     retail_subscription REAL NOT NULL DEFAULT 0.0,
@@ -168,6 +180,23 @@ CREATE TABLE IF NOT EXISTS market_news (
 
 CREATE INDEX IF NOT EXISTS idx_market_news_source ON market_news(source);
 CREATE INDEX IF NOT EXISTS idx_market_news_sentiment ON market_news(sentiment);
+
+CREATE TABLE IF NOT EXISTS registration_otps (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    email TEXT NOT NULL UNIQUE,
+    full_name TEXT NOT NULL,
+    hashed_password TEXT NOT NULL,
+    otp_hash TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS system_settings (
+    setting_key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -196,17 +225,56 @@ class DatabaseManager:
         return raw
 
     def init_schema(self) -> None:
-        """Create tables if not already present."""
+        """Create tables if not already present and apply lightweight column migrations."""
         if self.is_postgres:
             sql_file = Path(__file__).resolve().parents[2] / "migrations" / "sql" / "001_init.sql"
             ddl = sql_file.read_text(encoding="utf-8")
             with self.connection() as conn:
                 with conn.cursor() as cur:
                     cur.execute(ddl)
+                    cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE;")
+                    cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT TRUE;")
+                    cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS eod_alerts_enabled BOOLEAN NOT NULL DEFAULT FALSE;")
+                    cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS alert_email VARCHAR(255) NOT NULL DEFAULT '';")
+                    cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS alert_send_time_ist VARCHAR(10) NOT NULL DEFAULT '15:45';")
+                    cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS last_eod_alert_date VARCHAR(16) NOT NULL DEFAULT '';")
+                    cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS ipo_alerts_enabled BOOLEAN NOT NULL DEFAULT FALSE;")
+                    cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS ipo_alert_email VARCHAR(255) NOT NULL DEFAULT '';")
+                    cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS last_ipo_alert_digest VARCHAR(128) NOT NULL DEFAULT '';")
+                    cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS last_ipo_alert_at VARCHAR(64) NOT NULL DEFAULT '';")
+                    cur.execute("ALTER TABLE ipo ADD COLUMN IF NOT EXISTS prev_gmp DOUBLE PRECISION NOT NULL DEFAULT 0.0;")
+                    cur.execute("ALTER TABLE ipo ADD COLUMN IF NOT EXISTS gmp_updated_at VARCHAR(64) NOT NULL DEFAULT '';")
                 conn.commit()
         else:
             with self.connection() as conn:
                 conn.executescript(SQLITE_SCHEMA_SQL)
+                cols = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
+                if "is_admin" not in cols:
+                    conn.execute("ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0")
+                if "email_verified" not in cols:
+                    conn.execute("ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 1")
+                if "eod_alerts_enabled" not in cols:
+                    conn.execute("ALTER TABLE users ADD COLUMN eod_alerts_enabled INTEGER NOT NULL DEFAULT 0")
+                if "alert_email" not in cols:
+                    conn.execute("ALTER TABLE users ADD COLUMN alert_email TEXT NOT NULL DEFAULT ''")
+                if "alert_send_time_ist" not in cols:
+                    conn.execute("ALTER TABLE users ADD COLUMN alert_send_time_ist TEXT NOT NULL DEFAULT '15:45'")
+                if "last_eod_alert_date" not in cols:
+                    conn.execute("ALTER TABLE users ADD COLUMN last_eod_alert_date TEXT NOT NULL DEFAULT ''")
+                if "ipo_alerts_enabled" not in cols:
+                    conn.execute("ALTER TABLE users ADD COLUMN ipo_alerts_enabled INTEGER NOT NULL DEFAULT 0")
+                if "ipo_alert_email" not in cols:
+                    conn.execute("ALTER TABLE users ADD COLUMN ipo_alert_email TEXT NOT NULL DEFAULT ''")
+                if "last_ipo_alert_digest" not in cols:
+                    conn.execute("ALTER TABLE users ADD COLUMN last_ipo_alert_digest TEXT NOT NULL DEFAULT ''")
+                if "last_ipo_alert_at" not in cols:
+                    conn.execute("ALTER TABLE users ADD COLUMN last_ipo_alert_at TEXT NOT NULL DEFAULT ''")
+
+                ipo_cols = {row["name"] for row in conn.execute("PRAGMA table_info(ipo)").fetchall()}
+                if "prev_gmp" not in ipo_cols:
+                    conn.execute("ALTER TABLE ipo ADD COLUMN prev_gmp REAL NOT NULL DEFAULT 0.0")
+                if "gmp_updated_at" not in ipo_cols:
+                    conn.execute("ALTER TABLE ipo ADD COLUMN gmp_updated_at TEXT NOT NULL DEFAULT ''")
                 conn.commit()
 
     @contextmanager

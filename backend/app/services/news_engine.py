@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import os
 import re
 import xml.etree.ElementTree as ET
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
 
+from app.core.cache import get_cache
 from app.core.config import get_settings
 from app.core.security import sanitize_text
 from app.db.repository import MarketRepository
+
+IST_TZ = timezone(timedelta(hours=5, minutes=30))
 
 BULLISH_KEYWORDS = {
     "surge",
@@ -47,8 +52,34 @@ BEARISH_KEYWORDS = {
 
 RSS_FEEDS: list[tuple[str, str]] = [
     ("Economic Times", "https://economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms"),
-    ("Moneycontrol", "https://www.moneycontrol.com/rss/marketreports.xml"),
+    ("Livemint", "https://www.livemint.com/rss/markets"),
+    ("Business Standard", "https://www.business-standard.com/rss/markets-106.rss"),
 ]
+
+
+def ist_today_bounds(now_utc: datetime | None = None) -> tuple[str, str]:
+    """Return `(YYYY-MM-DD in IST, UTC ISO start of today IST)`."""
+    ref = now_utc or datetime.now(UTC)
+    now_ist = ref.astimezone(IST_TZ)
+    start_ist = now_ist.replace(hour=0, minute=0, second=0, microsecond=0)
+    return now_ist.date().isoformat(), start_ist.astimezone(UTC).isoformat()
+
+
+def parse_rss_pubdate(raw_pub: str | None) -> datetime:
+    """Parse RFC-2822 or ISO-8601 RSS timestamp into a timezone-aware UTC datetime."""
+    text = (raw_pub or "").strip()
+    if not text:
+        return datetime.now(UTC)
+    try:
+        dt = parsedate_to_datetime(text)
+        return dt.astimezone(UTC) if dt.tzinfo else dt.replace(tzinfo=UTC)
+    except Exception:
+        pass
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        return dt.astimezone(UTC) if dt.tzinfo else dt.replace(tzinfo=UTC)
+    except Exception:
+        return datetime.now(UTC)
 
 
 def classify_sentiment(text: str) -> tuple[str, float]:
@@ -86,22 +117,40 @@ class NewsEngine:
         sentiment: str | None = None,
         ticker: str | None = None,
         limit: int = 25,
+        today_only: bool = True,
     ) -> dict[str, Any]:
-        """Return filtered news items plus sentiment distribution summary."""
-        items = self.repo.list_news(source=source, sentiment=sentiment, ticker=ticker, limit=limit)
+        """Return filtered news items (prioritizing today's IST news) plus sentiment distribution."""
+        today_str, today_start_utc = ist_today_bounds()
+        items: list[dict[str, Any]] = []
+        if today_only:
+            items = self.repo.list_news(
+                source=source,
+                sentiment=sentiment,
+                ticker=ticker,
+                limit=limit,
+                published_after=today_start_utc,
+            )
+        if not items:
+            items = self.repo.list_news(
+                source=source,
+                sentiment=sentiment,
+                ticker=ticker,
+                limit=limit,
+            )
 
         bullish = sum(1 for item in items if item["sentiment"] == "Bullish")
         bearish = sum(1 for item in items if item["sentiment"] == "Bearish")
         neutral = sum(1 for item in items if item["sentiment"] == "Neutral")
 
         return {
+            "date": today_str,
             "total": len(items),
             "sentiment_summary": {
                 "bullish": bullish,
                 "bearish": bearish,
                 "neutral": neutral,
             },
-            "sources": ["NSE News", "Moneycontrol", "Economic Times"],
+            "sources": ["Economic Times", "Livemint", "Business Standard", "NSE News"],
             "items": [
                 {
                     **item,
@@ -116,13 +165,34 @@ class NewsEngine:
         matched = [t for t in known_tickers if re.search(rf"\b{re.escape(t)}\b", upper)]
         return ",".join(matched[:4])
 
+    async def ensure_todays_news(self, *, force: bool = False) -> list[dict[str, Any]]:
+        """Ensure today's live market news has been refreshed recently (daily + periodic refresh)."""
+        if os.getenv("PYTEST_CURRENT_TEST") and not force:
+            return []
+
+        today_str, today_start_utc = ist_today_bounds()
+        cache = get_cache()
+        cache_key = f"news:daily_refreshed:{today_str}"
+        if not force and cache.get_json(cache_key) is not None:
+            return []
+
+        inserted = await self.refresh_live_rss(force=True)
+        cache.set_json(cache_key, {"date": today_str, "added": len(inserted)}, ttl_seconds=1800)
+
+        # Prune stale older-than-today news once today has live coverage
+        todays_items = self.repo.list_news(published_after=today_start_utc, limit=10)
+        if len(todays_items) >= 3:
+            self.repo.prune_old_news(today_start_utc)
+            cache.clear_prefix("dashboard:overview")
+        return inserted
+
     async def refresh_live_rss(
         self,
         *,
         force: bool = False,
         client: httpx.AsyncClient | None = None,
     ) -> list[dict[str, Any]]:
-        """Fetch live RSS headlines from Economic Times & Moneycontrol and persist new items."""
+        """Fetch today's live RSS headlines from Indian market feeds and persist new items."""
         settings = get_settings()
         if not force and not settings.enable_live_rss:
             return []
@@ -130,7 +200,12 @@ class NewsEngine:
         known_tickers = [s["ticker"].upper() for s in self.repo.list_stocks(limit=200)]
         inserted: list[dict[str, Any]] = []
         owns_client = client is None
-        http_client = client or httpx.AsyncClient(timeout=5.0, headers={"User-Agent": "MarketMitraAI/1.0"})
+        http_client = client or httpx.AsyncClient(
+            timeout=5.0,
+            headers={"User-Agent": "Mozilla/5.0 (compatible; MarketMitraAI/1.0)"},
+            follow_redirects=True,
+        )
+        now_utc = datetime.now(UTC)
 
         try:
             for source_name, url in RSS_FEEDS:
@@ -139,11 +214,14 @@ class NewsEngine:
                     if resp.status_code != 200:
                         continue
                     root = ET.fromstring(resp.text)
-                    for item in root.findall(".//item")[:5]:
+                    for item in root.findall(".//item")[:10]:
                         title = sanitize_text(item.findtext("title") or "", max_length=280)
                         desc = sanitize_text(item.findtext("description") or "", max_length=600)
                         link = (item.findtext("link") or url).strip()
-                        pub = (item.findtext("pubDate") or "").strip() or datetime.now(UTC).isoformat()
+                        pub_dt = parse_rss_pubdate(item.findtext("pubDate"))
+                        # Skip stale feeds (e.g., frozen 2024 RSS archives) older than 36h
+                        if (now_utc - pub_dt).total_seconds() > 36 * 3600:
+                            continue
                         if not title:
                             continue
                         sentiment, score = classify_sentiment(f"{title} {desc}")
@@ -156,7 +234,7 @@ class NewsEngine:
                             "sentiment": sentiment,
                             "sentiment_score": score,
                             "related_tickers": self._extract_tickers(f"{title} {desc}", known_tickers),
-                            "published_at": pub,
+                            "published_at": pub_dt.isoformat(),
                         }
                         if self.repo.upsert_news_item(record):
                             inserted.append(record)

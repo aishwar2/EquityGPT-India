@@ -6,11 +6,11 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Query
 
-from app.api.deps import get_repo
+from app.api.deps import get_current_user, get_repo
 from app.db.repository import MarketRepository
 from app.services.scoring_engine import score_stock
 
-router = APIRouter(prefix="/recommendations", tags=["AI Recommendations"])
+router = APIRouter(prefix="/recommendations", tags=["AI Recommendations"], dependencies=[Depends(get_current_user)])
 
 
 @router.get("", summary="List ranked AI stock recommendations")

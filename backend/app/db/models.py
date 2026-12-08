@@ -38,6 +38,12 @@ if SQLALCHEMY_AVAILABLE:
         preferred_model: Mapped[str] = mapped_column(String(64), nullable=False, default="llama3.2")
         risk_profile: Mapped[str] = mapped_column(String(32), nullable=False, default="moderate")
         is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+        is_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+        email_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+        eod_alerts_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+        alert_email: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+        alert_send_time_ist: Mapped[str] = mapped_column(String(10), nullable=False, default="15:45")
+        last_eod_alert_date: Mapped[str] = mapped_column(String(16), nullable=False, default="")
         created_at: Mapped[datetime] = mapped_column(
             DateTime(timezone=True), default=lambda: datetime.now(UTC)
         )

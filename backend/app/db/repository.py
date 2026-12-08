@@ -37,12 +37,17 @@ class MarketRepository:
         google_sub: str | None = None,
         preferred_model: str = "llama3.2",
         risk_profile: str = "moderate",
+        is_active: bool = True,
+        is_admin: bool = False,
+        email_verified: bool = True,
     ) -> dict[str, Any]:
+        active_val = True if self.db.is_postgres else 1
+        inactive_val = False if self.db.is_postgres else 0
         user_id = self.db.execute_write(
             """
             INSERT INTO users (email, full_name, hashed_password, auth_provider, google_sub,
-                               preferred_model, risk_profile, is_active, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                               preferred_model, risk_profile, is_active, is_admin, email_verified, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 email.strip().lower(),
@@ -52,7 +57,9 @@ class MarketRepository:
                 google_sub,
                 preferred_model,
                 risk_profile,
-                1,
+                active_val if is_active else inactive_val,
+                active_val if is_admin else inactive_val,
+                active_val if email_verified else inactive_val,
                 _now_iso(),
             ),
         )
@@ -64,6 +71,118 @@ class MarketRepository:
         user = self.get_user_by_id(user_id)
         assert user is not None
         return user
+
+    def upsert_registration_otp(
+        self,
+        *,
+        email: str,
+        full_name: str,
+        hashed_password: str,
+        otp_hash: str,
+        expires_at: str,
+    ) -> None:
+        """Create or replace a pending email OTP verification request."""
+        clean_email = email.strip().lower()
+        self.db.execute_write("DELETE FROM registration_otps WHERE LOWER(email) = LOWER(?)", (clean_email,))
+        self.db.execute_write(
+            """
+            INSERT INTO registration_otps (
+                email, full_name, hashed_password, otp_hash, expires_at, attempts, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, 0, ?)
+            """,
+            (clean_email, full_name.strip(), hashed_password, otp_hash, expires_at, _now_iso()),
+        )
+
+    def get_registration_otp(self, email: str) -> dict[str, Any] | None:
+        return self.db.execute_one(
+            "SELECT * FROM registration_otps WHERE LOWER(email) = LOWER(?)",
+            (email.strip(),),
+        )
+
+    def increment_otp_attempts(self, email: str) -> None:
+        self.db.execute_write(
+            "UPDATE registration_otps SET attempts = attempts + 1 WHERE LOWER(email) = LOWER(?)",
+            (email.strip(),),
+        )
+
+    def delete_registration_otp(self, email: str) -> None:
+        self.db.execute_write(
+            "DELETE FROM registration_otps WHERE LOWER(email) = LOWER(?)",
+            (email.strip(),),
+        )
+
+    def list_users(self) -> list[dict[str, Any]]:
+        """List all user accounts ordered with administrators first."""
+        return self.db.execute_query(
+            """
+            SELECT id, email, full_name, auth_provider, preferred_model, risk_profile,
+                   is_active, is_admin, email_verified, created_at
+            FROM users
+            ORDER BY is_admin DESC, id ASC
+            """
+        )
+
+    def admin_update_user(
+        self,
+        user_id: int,
+        *,
+        full_name: str | None = None,
+        preferred_model: str | None = None,
+        risk_profile: str | None = None,
+        is_active: bool | None = None,
+        is_admin: bool | None = None,
+        hashed_password: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Update user attributes, status, role, or password from the admin panel."""
+        user = self.get_user_by_id(user_id)
+        if not user:
+            return None
+
+        active_flag = bool(user["is_active"]) if is_active is None else is_active
+        admin_flag = bool(user.get("is_admin", False)) if is_admin is None else is_admin
+        if not self.db.is_postgres:
+            active_db: bool | int = 1 if active_flag else 0
+            admin_db: bool | int = 1 if admin_flag else 0
+        else:
+            active_db = active_flag
+            admin_db = admin_flag
+
+        self.db.execute_write(
+            """
+            UPDATE users
+            SET full_name = ?,
+                preferred_model = ?,
+                risk_profile = ?,
+                is_active = ?,
+                is_admin = ?,
+                hashed_password = ?
+            WHERE id = ?
+            """,
+            (
+                full_name.strip() if full_name is not None else user["full_name"],
+                preferred_model if preferred_model is not None else user["preferred_model"],
+                risk_profile if risk_profile is not None else user["risk_profile"],
+                active_db,
+                admin_db,
+                hashed_password if hashed_password is not None else user["hashed_password"],
+                user_id,
+            ),
+        )
+        return self.get_user_by_id(user_id)
+
+    def delete_user(self, user_id: int) -> bool:
+        """Delete a user along with their watchlists, holdings, and portfolios."""
+        user = self.get_user_by_id(user_id)
+        if not user:
+            return False
+        self.db.execute_write("DELETE FROM watchlists WHERE user_id = ?", (user_id,))
+        portfolios = self.db.execute_query("SELECT id FROM portfolios WHERE user_id = ?", (user_id,))
+        for p in portfolios:
+            self.db.execute_write("DELETE FROM holdings WHERE portfolio_id = ?", (int(p["id"]),))
+        self.db.execute_write("DELETE FROM portfolios WHERE user_id = ?", (user_id,))
+        self.db.execute_write("DELETE FROM users WHERE id = ?", (user_id,))
+        return True
 
     def update_user_preferences(
         self, user_id: int, preferred_model: str | None = None, risk_profile: str | None = None, full_name: str | None = None
@@ -150,6 +269,141 @@ class MarketRepository:
             ),
         )
         return self.get_stock_by_ticker(ticker)
+
+    def upsert_stock_profile(
+        self,
+        stock_data: dict[str, Any],
+        financials_rows: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Insert or update a stock/commodity profile and optional annual financials."""
+        ticker = str(stock_data["ticker"]).strip().upper()
+        existing = self.get_stock_by_ticker(ticker)
+        now = _now_iso()
+        if existing:
+            self.db.execute_write(
+                """
+                UPDATE stocks
+                SET name = ?, exchange = ?, sector = ?, industry = ?, market_cap_category = ?,
+                    cmp = ?, prev_close = ?, day_change_pct = ?, high_52w = ?, low_52w = ?,
+                    market_cap_cr = ?, pe_ratio = ?, sector_pe = ?, eps = ?, roe = ?, roce = ?,
+                    debt_to_equity = ?, promoter_holding = ?, fii_holding = ?, dii_holding = ?,
+                    revenue_growth_yoy = ?, profit_growth_yoy = ?, dividend_yield = ?,
+                    rsi_14 = ?, dma_50 = ?, dma_200 = ?, beta = ?, volume_ratio = ?,
+                    themes = ?, description = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    stock_data["name"],
+                    stock_data["exchange"],
+                    stock_data["sector"],
+                    stock_data["industry"],
+                    stock_data["market_cap_category"],
+                    stock_data["cmp"],
+                    stock_data["prev_close"],
+                    stock_data["day_change_pct"],
+                    stock_data["high_52w"],
+                    stock_data["low_52w"],
+                    stock_data["market_cap_cr"],
+                    stock_data["pe_ratio"],
+                    stock_data["sector_pe"],
+                    stock_data["eps"],
+                    stock_data["roe"],
+                    stock_data["roce"],
+                    stock_data["debt_to_equity"],
+                    stock_data["promoter_holding"],
+                    stock_data["fii_holding"],
+                    stock_data["dii_holding"],
+                    stock_data["revenue_growth_yoy"],
+                    stock_data["profit_growth_yoy"],
+                    stock_data["dividend_yield"],
+                    stock_data["rsi_14"],
+                    stock_data["dma_50"],
+                    stock_data["dma_200"],
+                    stock_data["beta"],
+                    stock_data["volume_ratio"],
+                    stock_data["themes"],
+                    stock_data["description"],
+                    now,
+                    int(existing["id"]),
+                ),
+            )
+            stock_id = int(existing["id"])
+        else:
+            stock_id = self.db.execute_write(
+                """
+                INSERT INTO stocks (
+                    ticker, name, exchange, sector, industry, market_cap_category,
+                    cmp, prev_close, day_change_pct, high_52w, low_52w,
+                    market_cap_cr, pe_ratio, sector_pe, eps, roe, roce,
+                    debt_to_equity, promoter_holding, fii_holding, dii_holding,
+                    revenue_growth_yoy, profit_growth_yoy, dividend_yield,
+                    rsi_14, dma_50, dma_200, beta, volume_ratio,
+                    themes, description, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    ticker,
+                    stock_data["name"],
+                    stock_data["exchange"],
+                    stock_data["sector"],
+                    stock_data["industry"],
+                    stock_data["market_cap_category"],
+                    stock_data["cmp"],
+                    stock_data["prev_close"],
+                    stock_data["day_change_pct"],
+                    stock_data["high_52w"],
+                    stock_data["low_52w"],
+                    stock_data["market_cap_cr"],
+                    stock_data["pe_ratio"],
+                    stock_data["sector_pe"],
+                    stock_data["eps"],
+                    stock_data["roe"],
+                    stock_data["roce"],
+                    stock_data["debt_to_equity"],
+                    stock_data["promoter_holding"],
+                    stock_data["fii_holding"],
+                    stock_data["dii_holding"],
+                    stock_data["revenue_growth_yoy"],
+                    stock_data["profit_growth_yoy"],
+                    stock_data["dividend_yield"],
+                    stock_data["rsi_14"],
+                    stock_data["dma_50"],
+                    stock_data["dma_200"],
+                    stock_data["beta"],
+                    stock_data["volume_ratio"],
+                    stock_data["themes"],
+                    stock_data["description"],
+                    now,
+                ),
+            )
+
+        if financials_rows:
+            self.db.execute_write("DELETE FROM financials WHERE stock_id = ?", (stock_id,))
+            for row in financials_rows:
+                self.db.execute_write(
+                    """
+                    INSERT INTO financials (
+                        stock_id, fiscal_year, revenue_cr, ebitda_cr, net_profit_cr,
+                        operating_margin_pct, eps, free_cash_flow_cr
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        stock_id,
+                        row["fiscal_year"],
+                        row["revenue_cr"],
+                        row["ebitda_cr"],
+                        row["net_profit_cr"],
+                        row["operating_margin_pct"],
+                        row["eps"],
+                        row["free_cash_flow_cr"],
+                    ),
+                )
+
+        saved = self.get_stock_by_id(stock_id) if hasattr(self, "get_stock_by_id") else self.get_stock_by_ticker(ticker)
+        assert saved is not None
+        return saved
 
     # ------------------------------------------------------------------
     # Recommendations
@@ -315,20 +569,167 @@ class MarketRepository:
     # IPOs
     # ------------------------------------------------------------------
     def list_ipos(self, status: str | None = None) -> list[dict[str, Any]]:
+        order_sql = (
+            "ORDER BY CASE LOWER(status) WHEN 'open' THEN 0 WHEN 'upcoming' THEN 1 ELSE 2 END, "
+            "close_date DESC, id ASC"
+        )
         if status and status.lower() != "all":
             return self.db.execute_query(
-                "SELECT * FROM ipo WHERE LOWER(status) = LOWER(?) ORDER BY id ASC",
+                f"SELECT * FROM ipo WHERE LOWER(status) = LOWER(?) {order_sql}",
                 (status.strip(),),
             )
-        return self.db.execute_query("SELECT * FROM ipo ORDER BY id ASC")
+        return self.db.execute_query(f"SELECT * FROM ipo {order_sql}")
+
+    def upsert_ipo(self, ipo: dict[str, Any]) -> dict[str, Any] | None:
+        """Insert or update an IPO record and return an alert event if upcoming or GMP changed."""
+        symbol = str(ipo["symbol"]).strip().upper()
+        company = str(ipo["company"]).strip()
+        status = str(ipo.get("status") or "upcoming").strip().lower()
+        new_gmp = float(ipo.get("gmp") or 0.0)
+        price_max = float(ipo.get("issue_price_max") or 0.0)
+        now = _now_iso()
+
+        existing = self.db.execute_one(
+            "SELECT id, status, gmp, prev_gmp, gmp_updated_at FROM ipo WHERE UPPER(symbol) = ? OR LOWER(company) = LOWER(?)",
+            (symbol, company),
+        )
+        event: dict[str, Any] | None = None
+        if existing:
+            old_gmp = float(existing.get("gmp") or 0.0)
+            old_status = str(existing.get("status") or "").lower()
+            if abs(new_gmp - old_gmp) >= 0.01:
+                prev_gmp = old_gmp
+                gmp_updated_at = now
+                event = {
+                    "type": "gmp_change",
+                    "symbol": symbol,
+                    "company": company,
+                    "status": status,
+                    "old_gmp": old_gmp,
+                    "new_gmp": new_gmp,
+                    "issue_price_max": price_max,
+                }
+            else:
+                prev_gmp = float(existing.get("prev_gmp") if existing.get("prev_gmp") is not None else old_gmp)
+                gmp_updated_at = str(existing.get("gmp_updated_at") or "")
+                if old_status != status and status == "open":
+                    event = {
+                        "type": "status_open",
+                        "symbol": symbol,
+                        "company": company,
+                        "status": status,
+                        "old_gmp": old_gmp,
+                        "new_gmp": new_gmp,
+                        "issue_price_max": price_max,
+                    }
+        else:
+            prev_gmp = new_gmp
+            gmp_updated_at = now
+            if status in ("upcoming", "open"):
+                event = {
+                    "type": f"new_{status}",
+                    "symbol": symbol,
+                    "company": company,
+                    "status": status,
+                    "old_gmp": 0.0,
+                    "new_gmp": new_gmp,
+                    "issue_price_max": price_max,
+                }
+
+        params = (
+            company,
+            symbol,
+            str(ipo.get("sector") or "Mainboard IPO").strip(),
+            status,
+            float(ipo.get("issue_price_min") or 0.0),
+            price_max,
+            max(int(ipo.get("lot_size") or 1), 1),
+            float(ipo.get("issue_size_cr") or 0.0),
+            new_gmp,
+            prev_gmp,
+            gmp_updated_at,
+            float(ipo.get("qib_subscription") or 0.0),
+            float(ipo.get("nii_subscription") or 0.0),
+            float(ipo.get("retail_subscription") or 0.0),
+            float(ipo.get("total_subscription") or 0.0),
+            str(ipo.get("open_date") or "").strip(),
+            str(ipo.get("close_date") or "").strip(),
+            str(ipo.get("listing_date") or "TBD").strip(),
+            str(ipo.get("fundamentals_note") or "").strip(),
+        )
+        if existing:
+            self.db.execute_write(
+                """
+                UPDATE ipo
+                SET company = ?, symbol = ?, sector = ?, status = ?,
+                    issue_price_min = ?, issue_price_max = ?, lot_size = ?,
+                    issue_size_cr = ?, gmp = ?, prev_gmp = ?, gmp_updated_at = ?,
+                    qib_subscription = ?, nii_subscription = ?, retail_subscription = ?,
+                    total_subscription = ?, open_date = ?, close_date = ?,
+                    listing_date = ?, fundamentals_note = ?
+                WHERE id = ?
+                """,
+                (*params, existing["id"]),
+            )
+        else:
+            self.db.execute_write(
+                """
+                INSERT INTO ipo (
+                    company, symbol, sector, status, issue_price_min, issue_price_max,
+                    lot_size, issue_size_cr, gmp, prev_gmp, gmp_updated_at,
+                    qib_subscription, nii_subscription, retail_subscription,
+                    total_subscription, open_date, close_date, listing_date, fundamentals_note
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                params,
+            )
+        return event
+
+    def replace_live_ipos_with_events(
+        self, items: list[dict[str, Any]]
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Replace stale IPO rows with live items and return `(updated_rows, change_events)`."""
+        if not items:
+            return self.list_ipos(), []
+        events: list[dict[str, Any]] = []
+        for item in items:
+            evt = self.upsert_ipo(item)
+            if evt is not None:
+                events.append(evt)
+        live_symbols = tuple(sorted({str(i["symbol"]).strip().upper() for i in items if i.get("symbol")}))
+        if live_symbols:
+            placeholders = ", ".join("?" for _ in live_symbols)
+            self.db.execute_write(
+                f"DELETE FROM ipo WHERE UPPER(symbol) NOT IN ({placeholders})",
+                live_symbols,
+            )
+        return self.list_ipos(), events
+
+    def replace_live_ipos(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Replace stale IPO rows with the latest live IPO feed and return updated rows."""
+        rows, _ = self.replace_live_ipos_with_events(items)
+        return rows
 
     # ------------------------------------------------------------------
     # Watchlist
     # ------------------------------------------------------------------
-    def list_watchlist(self, user_id: int) -> list[dict[str, Any]]:
+    def list_watchlist(self, user_id: int, exchange: str | None = None) -> list[dict[str, Any]]:
+        exch = (exchange or "ALL").strip().upper()
+        if exch in ("NSE", "BSE", "MCX"):
+            return self.db.execute_query(
+                """
+                SELECT w.*, s.name, s.exchange, s.sector, s.cmp, s.prev_close, s.day_change_pct,
+                       s.high_52w, s.low_52w, s.pe_ratio, s.roe, s.market_cap_cr
+                FROM watchlists w
+                JOIN stocks s ON UPPER(s.ticker) = UPPER(w.ticker)
+                WHERE w.user_id = ? AND UPPER(s.exchange) = ?
+                ORDER BY w.id DESC
+                """,
+                (user_id, exch),
+            )
         return self.db.execute_query(
             """
-            SELECT w.*, s.name, s.sector, s.cmp, s.prev_close, s.day_change_pct,
+            SELECT w.*, s.name, s.exchange, s.sector, s.cmp, s.prev_close, s.day_change_pct,
                    s.high_52w, s.low_52w, s.pe_ratio, s.roe, s.market_cap_cr
             FROM watchlists w
             JOIN stocks s ON UPPER(s.ticker) = UPPER(w.ticker)
@@ -336,6 +737,101 @@ class MarketRepository:
             ORDER BY w.id DESC
             """,
             (user_id,),
+        )
+
+    def get_user_alert_settings(self, user_id: int) -> dict[str, Any] | None:
+        return self.db.execute_one(
+            """
+            SELECT id, email, full_name, eod_alerts_enabled, alert_email,
+                   alert_send_time_ist, last_eod_alert_date
+            FROM users
+            WHERE id = ?
+            """,
+            (user_id,),
+        )
+
+    def update_user_alert_settings(
+        self,
+        user_id: int,
+        *,
+        eod_alerts_enabled: bool,
+        alert_email: str,
+        alert_send_time_ist: str,
+    ) -> dict[str, Any] | None:
+        enabled_val: bool | int = eod_alerts_enabled if self.db.is_postgres else (1 if eod_alerts_enabled else 0)
+        self.db.execute_write(
+            """
+            UPDATE users
+            SET eod_alerts_enabled = ?, alert_email = ?, alert_send_time_ist = ?
+            WHERE id = ?
+            """,
+            (enabled_val, alert_email.strip().lower(), alert_send_time_ist.strip(), user_id),
+        )
+        return self.get_user_alert_settings(user_id)
+
+    def mark_eod_alert_sent(self, user_id: int, date_ist: str) -> None:
+        self.db.execute_write(
+            "UPDATE users SET last_eod_alert_date = ? WHERE id = ?",
+            (date_ist, user_id),
+        )
+
+    def list_users_for_eod_alerts(self) -> list[dict[str, Any]]:
+        flag_cond = "eod_alerts_enabled = TRUE AND is_active = TRUE" if self.db.is_postgres else "eod_alerts_enabled = 1 AND is_active = 1"
+        return self.db.execute_query(
+            f"""
+            SELECT id, email, full_name, eod_alerts_enabled, alert_email,
+                   alert_send_time_ist, last_eod_alert_date
+            FROM users
+            WHERE {flag_cond} AND alert_email != ''
+            """
+        )
+
+    def get_user_ipo_alert_settings(self, user_id: int) -> dict[str, Any] | None:
+        return self.db.execute_one(
+            """
+            SELECT id, email, full_name, alert_email,
+                   ipo_alerts_enabled, ipo_alert_email,
+                   last_ipo_alert_digest, last_ipo_alert_at
+            FROM users
+            WHERE id = ?
+            """,
+            (user_id,),
+        )
+
+    def update_user_ipo_alert_settings(
+        self,
+        user_id: int,
+        *,
+        ipo_alerts_enabled: bool,
+        ipo_alert_email: str,
+    ) -> dict[str, Any] | None:
+        enabled_val: bool | int = ipo_alerts_enabled if self.db.is_postgres else (1 if ipo_alerts_enabled else 0)
+        self.db.execute_write(
+            """
+            UPDATE users
+            SET ipo_alerts_enabled = ?, ipo_alert_email = ?
+            WHERE id = ?
+            """,
+            (enabled_val, ipo_alert_email.strip().lower(), user_id),
+        )
+        return self.get_user_ipo_alert_settings(user_id)
+
+    def mark_ipo_alert_sent(self, user_id: int, digest: str, sent_at: str) -> None:
+        self.db.execute_write(
+            "UPDATE users SET last_ipo_alert_digest = ?, last_ipo_alert_at = ? WHERE id = ?",
+            (digest, sent_at, user_id),
+        )
+
+    def list_users_for_ipo_alerts(self) -> list[dict[str, Any]]:
+        flag_cond = "ipo_alerts_enabled = TRUE AND is_active = TRUE" if self.db.is_postgres else "ipo_alerts_enabled = 1 AND is_active = 1"
+        return self.db.execute_query(
+            f"""
+            SELECT id, email, full_name, alert_email,
+                   ipo_alerts_enabled, ipo_alert_email,
+                   last_ipo_alert_digest, last_ipo_alert_at
+            FROM users
+            WHERE {flag_cond} AND (ipo_alert_email != '' OR alert_email != '')
+            """
         )
 
     def add_to_watchlist(
@@ -368,7 +864,12 @@ class MarketRepository:
     # Market News
     # ------------------------------------------------------------------
     def list_news(
-        self, source: str | None = None, sentiment: str | None = None, ticker: str | None = None, limit: int = 30
+        self,
+        source: str | None = None,
+        sentiment: str | None = None,
+        ticker: str | None = None,
+        limit: int = 30,
+        published_after: str | None = None,
     ) -> list[dict[str, Any]]:
         clauses: list[str] = []
         params: list[Any] = []
@@ -381,6 +882,9 @@ class MarketRepository:
         if ticker:
             clauses.append("UPPER(related_tickers) LIKE ?")
             params.append(f"%{ticker.strip().upper()}%")
+        if published_after:
+            clauses.append("published_at LIKE '20__-%' AND published_at >= ?")
+            params.append(published_after)
 
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         params.append(limit)
@@ -388,6 +892,45 @@ class MarketRepository:
             f"SELECT * FROM market_news {where} ORDER BY published_at DESC, id DESC LIMIT ?",
             tuple(params),
         )
+
+    def prune_old_news(self, before_iso: str) -> int:
+        """Remove non-ISO legacy rows and news items published before `before_iso`."""
+        return self.db.execute_write(
+            "DELETE FROM market_news WHERE published_at NOT LIKE '20__-%' OR published_at < ?",
+            (before_iso,),
+        )
+
+    # ------------------------------------------------------------------
+    # System Settings (SMTP Configuration)
+    # ------------------------------------------------------------------
+    def get_smtp_settings(self) -> dict[str, Any] | None:
+        row = self.db.execute_one(
+            "SELECT value_json FROM system_settings WHERE setting_key = ?",
+            ("smtp_config",),
+        )
+        if not row:
+            return None
+        try:
+            data = json.loads(str(row["value_json"]))
+            return data if isinstance(data, dict) else None
+        except Exception:
+            return None
+
+    def upsert_smtp_settings(self, config: dict[str, Any]) -> dict[str, Any]:
+        payload_json = json.dumps(config)
+        now = _now_iso()
+        existing = self.get_smtp_settings()
+        if existing is not None:
+            self.db.execute_write(
+                "UPDATE system_settings SET value_json = ?, updated_at = ? WHERE setting_key = ?",
+                (payload_json, now, "smtp_config"),
+            )
+        else:
+            self.db.execute_write(
+                "INSERT INTO system_settings (setting_key, value_json, updated_at) VALUES (?, ?, ?)",
+                ("smtp_config", payload_json, now),
+            )
+        return config
 
     def upsert_news_item(self, item: dict[str, Any]) -> bool:
         """Insert a news item if its title does not already exist. Returns True if inserted."""

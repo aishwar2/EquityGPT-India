@@ -14,8 +14,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="dark" suppressHydrationWarning>
-      <body className="antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
+    <html lang="en" suppressHydrationWarning>
+      <body className="antialiased selection:bg-emerald-500/30 selection:text-emerald-950 dark:selection:text-emerald-200">
         <AppShell>{children}</AppShell>
       </body>
     </html>

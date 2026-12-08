@@ -1,30 +1,34 @@
+import { useAppStore } from "@/store/useAppStore";
 import type {
+  AdminUserCreatePayload,
+  AdminUserItem,
+  AdminUserListResponse,
+  AdminUserUpdatePayload,
   AuthResponse,
   ChatResponse,
   DashboardData,
+  IPOAlertSendResult,
+  IPOAlertSettings,
+  IPOGmpChangeItem,
   IPOItem,
+  MarketSearchItem,
   MarketSyncResult,
   NewsItem,
   PortfolioAnalysis,
+  RegisterSendOtpResponse,
+  RegisterVerifyResponse,
+  ScannerAdvisory,
+  SmtpConfigResponse,
+  SmtpConfigUpdatePayload,
   StockAnalysisData,
   StockItem,
   UserProfile,
+  WatchlistAlertSettings,
   WatchlistItem,
+  WatchlistSendAlertResult,
 } from "./types";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "/api/v1";
-
-function getStoredToken(): string | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = localStorage.getItem("marketmitra-store");
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    return parsed?.state?.accessToken || null;
-  } catch {
-    return null;
-  }
-}
 
 function getCookie(name: string): string | null {
   if (typeof document === "undefined") return null;
@@ -32,8 +36,44 @@ function getCookie(name: string): string | null {
   return match ? decodeURIComponent(match[2]) : null;
 }
 
-async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const token = getStoredToken();
+let refreshPromise: Promise<string | null> | null = null;
+
+async function tryRefreshAccessToken(): Promise<string | null> {
+  const { refreshToken, setAuth, logout } = useAppStore.getState();
+  if (!refreshToken) {
+    logout();
+    return null;
+  }
+
+  if (!refreshPromise) {
+    refreshPromise = (async () => {
+      try {
+        const res = await fetch(`${API_BASE}/auth/refresh`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ refresh_token: refreshToken }),
+          credentials: "include",
+        });
+        if (!res.ok) {
+          logout();
+          return null;
+        }
+        const data = (await res.json()) as AuthResponse;
+        setAuth(data.access_token, data.refresh_token, data.user);
+        return data.access_token;
+      } catch {
+        logout();
+        return null;
+      } finally {
+        refreshPromise = null;
+      }
+    })();
+  }
+  return refreshPromise;
+}
+
+async function apiRequest<T>(path: string, options: RequestInit = {}, allowRetry = true): Promise<T> {
+  const token = useAppStore.getState().accessToken;
   const csrf = getCookie("csrf_token");
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -52,7 +92,17 @@ async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T
     credentials: "include",
   });
 
+  if (res.status === 401 && allowRetry && path !== "/auth/login" && path !== "/auth/refresh") {
+    const newToken = await tryRefreshAccessToken();
+    if (newToken) {
+      return apiRequest<T>(path, options, false);
+    }
+  }
+
   if (!res.ok) {
+    if (res.status === 401 && path !== "/auth/login") {
+      useAppStore.getState().logout();
+    }
     const errBody = await res.json().catch(() => ({ detail: res.statusText }));
     throw new Error(errBody.detail || `API Error ${res.status}`);
   }
@@ -70,10 +120,27 @@ export const marketApi = {
       `/stocks${qs ? `?${qs}` : ""}`
     );
   },
-  analyzeStock: (ticker: string) =>
-    apiRequest<StockAnalysisData>(`/analysis/${encodeURIComponent(ticker.toUpperCase())}`),
+  searchUniverse: (q: string, exchange: "ALL" | "NSE" | "BSE" | "MCX" = "ALL") =>
+    apiRequest<{ count: number; query: string; exchange: string; items: MarketSearchItem[] }>(
+      `/stocks/search?q=${encodeURIComponent(q)}&exchange=${encodeURIComponent(exchange)}`
+    ),
+  analyzeStock: (
+    ticker: string,
+    exchange: "AUTO" | "NSE" | "BSE" | "MCX" = "AUTO",
+    refresh = false
+  ) => {
+    const params = new URLSearchParams();
+    if (exchange && exchange !== "AUTO") params.set("exchange", exchange);
+    if (refresh) params.set("refresh", "true");
+    const qs = params.toString();
+    return apiRequest<StockAnalysisData>(
+      `/analysis/${encodeURIComponent(ticker.toUpperCase())}${qs ? `?${qs}` : ""}`
+    );
+  },
 
   getPortfolio: () => apiRequest<PortfolioAnalysis>("/portfolio"),
+  syncPortfolio: () =>
+    apiRequest<PortfolioAnalysis>("/portfolio/sync", { method: "POST" }),
   uploadPortfolioCsv: (csv_content: string) =>
     apiRequest<PortfolioAnalysis>("/portfolio/upload-csv", {
       method: "POST",
@@ -89,16 +156,80 @@ export const marketApi = {
       method: "DELETE",
     }),
 
-  listIpos: (status?: string) =>
-    apiRequest<{ count: number; counts: Record<string, number>; items: IPOItem[] }>(
-      `/ipo${status && status !== "all" ? `?status=${encodeURIComponent(status)}` : ""}`
-    ),
+  listIpos: (status?: string, refresh = false) => {
+    const params = new URLSearchParams();
+    if (status && status !== "all") params.set("status", status);
+    if (refresh) params.set("refresh", "true");
+    const qs = params.toString();
+    return apiRequest<{
+      date?: string;
+      synced_at?: string;
+      source?: string;
+      count: number;
+      counts: Record<string, number>;
+      gmp_changes?: IPOGmpChangeItem[];
+      items: IPOItem[];
+    }>(`/ipo${qs ? `?${qs}` : ""}`);
+  },
+  syncIpos: (status?: string) => {
+    const params = new URLSearchParams();
+    if (status && status !== "all") params.set("status", status);
+    const qs = params.toString();
+    return apiRequest<{
+      date?: string;
+      synced_at?: string;
+      source?: string;
+      synced?: number;
+      count: number;
+      counts: Record<string, number>;
+      gmp_changes?: IPOGmpChangeItem[];
+      items: IPOItem[];
+    }>(`/ipo/sync${qs ? `?${qs}` : ""}`, { method: "POST" });
+  },
+  getIpoAlerts: () => apiRequest<IPOAlertSettings>("/ipo/alerts"),
+  updateIpoAlerts: (payload: { ipo_alerts_enabled: boolean; ipo_alert_email: string }) =>
+    apiRequest<IPOAlertSettings>("/ipo/alerts", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  sendIpoAlertNow: (recipient_email?: string) =>
+    apiRequest<IPOAlertSendResult>("/ipo/alerts/send-now", {
+      method: "POST",
+      body: JSON.stringify(recipient_email ? { recipient_email } : {}),
+    }),
 
-  getWatchlist: () => apiRequest<{ count: number; items: WatchlistItem[] }>("/watchlist"),
-  addToWatchlist: (ticker: string, target_price?: number, notes = "") =>
+  getWatchlist: (exchange?: string) => {
+    const qs = exchange && exchange !== "ALL" ? `?exchange=${encodeURIComponent(exchange)}` : "";
+    return apiRequest<{ count: number; exchange?: string; items: WatchlistItem[] }>(`/watchlist${qs}`);
+  },
+  addToWatchlist: (
+    ticker: string,
+    target_price?: number,
+    notes = "",
+    exchange: "AUTO" | "NSE" | "BSE" | "MCX" = "AUTO"
+  ) =>
     apiRequest<{ count: number; items: WatchlistItem[] }>("/watchlist", {
       method: "POST",
-      body: JSON.stringify({ ticker, target_price: target_price || null, notes }),
+      body: JSON.stringify({ ticker, exchange, target_price: target_price || null, notes }),
+    }),
+  syncWatchlist: () =>
+    apiRequest<{ synced: number; count: number; items: WatchlistItem[] }>("/watchlist/sync", {
+      method: "POST",
+    }),
+  getWatchlistAlerts: () => apiRequest<WatchlistAlertSettings>("/watchlist/alerts"),
+  updateWatchlistAlerts: (payload: {
+    eod_alerts_enabled: boolean;
+    alert_email: string;
+    alert_send_time_ist: string;
+  }) =>
+    apiRequest<WatchlistAlertSettings>("/watchlist/alerts", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  sendWatchlistAlertNow: (recipient_email?: string) =>
+    apiRequest<WatchlistSendAlertResult>("/watchlist/alerts/send-now", {
+      method: "POST",
+      body: JSON.stringify(recipient_email ? { recipient_email } : {}),
     }),
   removeFromWatchlist: (ticker: string) =>
     apiRequest<{ count: number; items: WatchlistItem[] }>(
@@ -114,17 +245,23 @@ export const marketApi = {
       }
     });
     const qs = params.toString();
-    return apiRequest<{ count: number; preset?: string; sectors: string[]; items: StockItem[] }>(
-      `/scanner${qs ? `?${qs}` : ""}`
-    );
+    return apiRequest<{
+      count: number;
+      preset?: string;
+      sectors: string[];
+      advisory?: ScannerAdvisory;
+      items: StockItem[];
+    }>(`/scanner${qs ? `?${qs}` : ""}`);
   },
 
-  getNews: (source?: string, sentiment?: string) => {
+  getNews: (source?: string, sentiment?: string, refresh = false) => {
     const params = new URLSearchParams();
     if (source && source !== "All") params.set("source", source);
     if (sentiment && sentiment !== "All") params.set("sentiment", sentiment);
+    if (refresh) params.set("refresh", "true");
     const qs = params.toString();
     return apiRequest<{
+      date?: string;
       total: number;
       sentiment_summary: { bullish: number; bearish: number; neutral: number };
       sources: string[];
@@ -138,29 +275,52 @@ export const marketApi = {
       body: JSON.stringify({ message, model }),
     }),
 
-  login: (email: string, password: string) =>
+  login: (username: string, password: string) =>
     apiRequest<AuthResponse>("/auth/login", {
       method: "POST",
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ username, password }),
     }),
-  register: (email: string, full_name: string, password: string) =>
-    apiRequest<AuthResponse>("/auth/register", {
+  requestRegisterOtp: (email: string, full_name: string, password: string) =>
+    apiRequest<RegisterSendOtpResponse>("/auth/register/request-otp", {
       method: "POST",
       body: JSON.stringify({ email, full_name, password }),
     }),
-  demoLogin: () =>
-    apiRequest<AuthResponse>("/auth/demo", {
+  verifyRegisterOtp: (email: string, otp: string) =>
+    apiRequest<RegisterVerifyResponse>("/auth/register/verify-otp", {
       method: "POST",
+      body: JSON.stringify({ email, otp }),
     }),
-  googleAuth: (email: string, full_name: string) =>
-    apiRequest<AuthResponse>("/auth/google", {
-      method: "POST",
-      body: JSON.stringify({ email, full_name }),
-    }),
+  getMe: () => apiRequest<UserProfile>("/auth/me"),
   updatePreferences: (prefs: Partial<UserProfile>) =>
     apiRequest<UserProfile>("/auth/preferences", {
       method: "PATCH",
       body: JSON.stringify(prefs),
+    }),
+  listAdminUsers: () => apiRequest<AdminUserListResponse>("/admin/users"),
+  createAdminUser: (payload: AdminUserCreatePayload) =>
+    apiRequest<AdminUserItem>("/admin/users", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateAdminUser: (userId: number, payload: AdminUserUpdatePayload) =>
+    apiRequest<AdminUserItem>(`/admin/users/${userId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteAdminUser: (userId: number) =>
+    apiRequest<{ deleted: boolean; user_id: number; username: string }>(`/admin/users/${userId}`, {
+      method: "DELETE",
+    }),
+  getSmtpConfig: () => apiRequest<SmtpConfigResponse>("/admin/smtp"),
+  updateSmtpConfig: (payload: SmtpConfigUpdatePayload) =>
+    apiRequest<SmtpConfigResponse>("/admin/smtp", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  testSmtpConfig: (recipient_email: string) =>
+    apiRequest<{ status: string; delivery: string; recipient_email: string }>("/admin/smtp/test", {
+      method: "POST",
+      body: JSON.stringify({ recipient_email }),
     }),
   health: () =>
     apiRequest<{

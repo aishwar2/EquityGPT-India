@@ -87,13 +87,13 @@ export default function AIAdvisorPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-1.5 rounded-xl border border-border bg-card p-1">
+        <div className="grid grid-cols-2 sm:flex items-center gap-1.5 rounded-xl border border-border bg-card p-1 w-full sm:w-auto">
           {(["llama3.2", "qwen2.5"] as const).map((m) => (
             <button
               key={m}
               onClick={() => setSelectedModel(m)}
               className={cn(
-                "rounded-lg px-3 py-1.5 text-xs font-semibold transition-all",
+                "rounded-lg px-3 py-2 sm:py-1.5 text-xs font-semibold transition-all",
                 selectedModel === m
                   ? "bg-emerald-500 text-slate-950"
                   : "text-muted-foreground hover:text-foreground"
@@ -106,20 +106,20 @@ export default function AIAdvisorPage() {
       </div>
 
       {/* Mandatory Educational Disclaimer Banner */}
-      <div className="flex items-center gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-300">
-        <AlertCircle className="h-4 w-4 shrink-0" />
+      <div className="flex items-start sm:items-center gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 sm:px-4 py-2.5 text-xs text-amber-900 dark:text-amber-300">
+        <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 sm:mt-0" />
         <span>
           <strong>Educational Disclaimer:</strong> This is educational analysis and not financial advice. Always consult a SEBI-registered investment advisor before investing.
         </span>
       </div>
 
       {/* Quick Prompts */}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex items-center sm:flex-wrap gap-2 overflow-x-auto no-scrollbar pb-1">
         {SUGGESTED_PROMPTS.map((q) => (
           <button
             key={q}
             onClick={() => sendMessage(q)}
-            className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3.5 py-1.5 text-xs font-medium hover:border-emerald-500/40 hover:text-emerald-400 transition-colors"
+            className="shrink-0 inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3.5 py-2 sm:py-1.5 text-xs font-medium hover:border-emerald-500/40 hover:text-emerald-400 transition-colors"
           >
             <Sparkles className="h-3 w-3 text-emerald-400" />
             {q}
@@ -128,25 +128,25 @@ export default function AIAdvisorPage() {
       </div>
 
       {/* Chat Transcript */}
-      <Card className="flex flex-col h-[540px] p-0 overflow-hidden">
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+      <Card className="flex flex-col h-[calc(100dvh-23rem)] min-h-[380px] max-h-[580px] p-0 overflow-hidden">
+        <div className="flex-1 overflow-y-auto p-3.5 sm:p-5 space-y-4">
           {messages.map((msg, idx) => (
             <div
               key={idx}
               className={cn(
-                "flex gap-3",
+                "flex gap-2.5 sm:gap-3",
                 msg.role === "user" ? "justify-end" : "justify-start"
               )}
             >
               {msg.role === "assistant" && (
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                <div className="hidden sm:flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
                   <Bot className="h-4 w-4" />
                 </div>
               )}
 
               <div
                 className={cn(
-                  "max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap",
+                  "max-w-[92%] sm:max-w-[85%] rounded-2xl px-3.5 sm:px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap",
                   msg.role === "user"
                     ? "bg-emerald-500 text-slate-950 font-medium"
                     : "border border-border bg-secondary/50 text-foreground"
@@ -176,7 +176,7 @@ export default function AIAdvisorPage() {
               </div>
 
               {msg.role === "user" && (
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-blue-500/15 text-blue-400 border border-blue-500/30">
+                <div className="hidden sm:flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-blue-500/15 text-blue-400 border border-blue-500/30">
                   <User className="h-4 w-4" />
                 </div>
               )}
@@ -195,17 +195,17 @@ export default function AIAdvisorPage() {
             e.preventDefault();
             sendMessage(input);
           }}
-          className="border-t border-border bg-card/90 p-3 flex items-center gap-2"
+          className="border-t border-border bg-card/90 p-2.5 sm:p-3 flex items-center gap-2"
         >
           <input
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Ask anything: e.g., Compare TCS vs Infosys or Best defence stocks..."
-            className="flex-1 h-11 rounded-xl border border-border bg-background/70 px-4 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+            placeholder="Ask anything: Compare TCS vs Infosys..."
+            className="flex-1 min-w-0 h-11 rounded-xl border border-border bg-background/70 px-3.5 sm:px-4 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
           />
-          <Button type="submit" disabled={loading || !input.trim()} className="h-11 px-5">
+          <Button type="submit" disabled={loading || !input.trim()} className="h-11 px-3.5 sm:px-5 shrink-0">
             <Send className="h-4 w-4" />
-            Send
+            <span className="hidden sm:inline">Send</span>
           </Button>
         </form>
       </Card>

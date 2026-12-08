@@ -22,14 +22,14 @@ interface AppState {
   activeTicker: string;
   setActiveTicker: (ticker: string) => void;
 
-  authModalOpen: boolean;
-  setAuthModalOpen: (open: boolean) => void;
+  hasHydrated: boolean;
+  setHasHydrated: (hydrated: boolean) => void;
 }
 
 export const useAppStore = create<AppState>()(
   persist(
     (set) => ({
-      theme: "dark",
+      theme: "light",
       toggleTheme: () =>
         set((state) => ({ theme: state.theme === "dark" ? "light" : "dark" })),
       setTheme: (theme) => set({ theme }),
@@ -52,11 +52,14 @@ export const useAppStore = create<AppState>()(
       activeTicker: "RELIANCE",
       setActiveTicker: (activeTicker) => set({ activeTicker }),
 
-      authModalOpen: false,
-      setAuthModalOpen: (authModalOpen) => set({ authModalOpen }),
+      hasHydrated: false,
+      setHasHydrated: (hasHydrated) => set({ hasHydrated }),
     }),
     {
       name: "marketmitra-store",
+      onRehydrateStorage: () => (state) => {
+        state?.setHasHydrated(true);
+      },
       partialize: (state) => ({
         theme: state.theme,
         accessToken: state.accessToken,

@@ -5,15 +5,16 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 
-from app.api.deps import get_repo
+from app.api.deps import get_current_user, get_repo
 from app.core.cache import get_cache
-from app.core.security import normalize_ticker
+from app.core.security import parse_symbol_and_exchange
 from app.db.repository import MarketRepository
+from app.services.live_market_sync import LiveMarketSyncService
 from app.services.scoring_engine import score_stock
 
-router = APIRouter(prefix="/analysis", tags=["Stock Analysis"])
+router = APIRouter(prefix="/analysis", tags=["Stock Analysis"], dependencies=[Depends(get_current_user)])
 
 
 def _build_price_history(stock: dict[str, Any]) -> list[dict[str, Any]]:
@@ -50,40 +51,74 @@ def _build_price_history(stock: dict[str, Any]) -> list[dict[str, Any]]:
     return series
 
 
-@router.get("/{ticker}", summary="Full AI & Fundamental Stock Analysis")
-def analyze_stock(ticker: str, repo: MarketRepository = Depends(get_repo)) -> dict[str, Any]:
-    """Analyze any NSE/BSE stock by ticker (e.g., RELIANCE, TCS, INFY, TATAMOTORS)."""
+@router.get("/{ticker}", summary="Full AI & Fundamental Stock Analysis across NSE, BSE, and MCX")
+async def analyze_stock(
+    ticker: str,
+    exchange: str = Query(default="AUTO", description="Target exchange: AUTO | NSE | BSE | MCX"),
+    refresh: bool = Query(default=False, description="Force live market quote & fundamentals refresh"),
+    repo: MarketRepository = Depends(get_repo),
+) -> dict[str, Any]:
+    """Analyze any NSE, BSE, or MCX stock/commodity by ticker (e.g., RELIANCE, WIPRO, SUZLON, RELIANCE.BO, MCX, GOLD)."""
     try:
-        symbol = normalize_ticker(ticker)
+        symbol, target_exchange = parse_symbol_and_exchange(ticker, exchange)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     cache = get_cache()
-    cache_key = f"analysis:{symbol}"
-    cached = cache.get_json(cache_key)
-    if cached is not None:
-        return cached
+    cache_key = f"analysis:{target_exchange}:{symbol}"
+    if not refresh:
+        cached = cache.get_json(cache_key)
+        if cached is not None:
+            return cached
 
     stock = repo.get_stock_by_ticker(symbol)
-    if not stock:
-        raise HTTPException(status_code=404, detail=f"Stock '{symbol}' not found in MarketMitra universe.")
+    financials: list[dict[str, Any]] = []
+    live_history: list[dict[str, Any]] | None = cache.get_json(f"live:history:{symbol}")
 
-    financials = repo.get_financials(int(stock["id"]))
-    breakdown = score_stock(stock)
-    repo.upsert_recommendation(
-        stock_id=int(stock["id"]),
-        ticker=breakdown.ticker,
-        fundamental_score=breakdown.fundamental_score,
-        technical_score=breakdown.technical_score,
-        growth_score=breakdown.growth_score,
-        risk_score=breakdown.risk_score,
-        final_score=breakdown.final_score,
-        rating=breakdown.rating,
-        signal=breakdown.signal,
-        reasons=breakdown.reasons,
+    needs_live_fetch = (
+        refresh
+        or stock is None
+        or (target_exchange != "AUTO" and str(stock.get("exchange", "NSE")).upper() != target_exchange)
     )
+
+    if needs_live_fetch:
+        service = LiveMarketSyncService(repo)
+        try:
+            stock, financials, fetched_history = await service.resolve_and_sync_instrument(
+                symbol,
+                exchange=target_exchange,
+            )
+            if fetched_history:
+                live_history = fetched_history
+        except LookupError as exc:
+            if stock is None:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except Exception as exc:
+            if stock is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Could not resolve '{symbol}' on {target_exchange if target_exchange != 'AUTO' else 'NSE/BSE/MCX'}.",
+                ) from exc
+
+    assert stock is not None
+    if not financials and stock.get("id"):
+        financials = repo.get_financials(int(stock["id"]))
+
+    breakdown = score_stock(stock)
+    if stock.get("id") and (target_exchange == "AUTO" or str(stock.get("exchange", "NSE")).upper() == target_exchange):
+        repo.upsert_recommendation(
+            stock_id=int(stock["id"]),
+            ticker=breakdown.ticker,
+            fundamental_score=breakdown.fundamental_score,
+            technical_score=breakdown.technical_score,
+            growth_score=breakdown.growth_score,
+            risk_score=breakdown.risk_score,
+            final_score=breakdown.final_score,
+            rating=breakdown.rating,
+            signal=breakdown.signal,
+            reasons=breakdown.reasons,
+        )
     related_news = repo.list_news(ticker=symbol, limit=5)
-    live_history = cache.get_json(f"live:history:{symbol}")
 
     payload = {
         "stock": stock,

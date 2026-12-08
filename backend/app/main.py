@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from contextlib import asynccontextmanager, suppress
 from typing import AsyncIterator
 
@@ -10,6 +11,7 @@ from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes import (
+    admin,
     analysis,
     auth,
     chat,
@@ -28,7 +30,10 @@ from app.core.middleware import CSRFMiddleware, RateLimitMiddleware, SecurityHea
 from app.db.repository import MarketRepository
 from app.db.seed import seed_database
 from app.db.session import get_db
+from app.services.alert_service import run_due_eod_watchlist_alerts
+from app.services.ipo_engine import LiveIPOSyncEngine
 from app.services.live_market_sync import LiveMarketSyncService
+from app.services.news_engine import NewsEngine
 
 
 async def _background_sync_loop(interval_seconds: int) -> None:
@@ -40,6 +45,28 @@ async def _background_sync_loop(interval_seconds: int) -> None:
         await asyncio.sleep(max(interval_seconds, 60))
 
 
+async def _background_news_loop(interval_seconds: int = 1800) -> None:
+    """Ensure today's live market news and IPOs/GMP shifts refresh and trigger alerts."""
+    repo = MarketRepository(get_db())
+    news_engine = NewsEngine(repo)
+    ipo_engine = LiveIPOSyncEngine(repo)
+    while True:
+        with suppress(Exception):
+            await news_engine.ensure_todays_news(force=True)
+        with suppress(Exception):
+            await ipo_engine.ensure_todays_ipos(force=True)
+        await asyncio.sleep(max(interval_seconds, 300))
+
+
+async def _background_eod_alerts_loop(interval_seconds: int = 900) -> None:
+    """Dispatch End-of-Day watchlist performance alerts at each user's configured IST time."""
+    repo = MarketRepository(get_db())
+    while True:
+        with suppress(Exception):
+            await run_due_eod_watchlist_alerts(repo)
+        await asyncio.sleep(max(interval_seconds, 300))
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     """Initialize schema, seed initial dataset, and start optional live sync loop."""
@@ -47,15 +74,21 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     seed_database(db)
     settings = get_settings()
     sync_task: asyncio.Task[None] | None = None
+    news_task: asyncio.Task[None] | None = None
+    alerts_task: asyncio.Task[None] | None = None
     if settings.enable_live_market_sync:
         sync_task = asyncio.create_task(_background_sync_loop(settings.live_sync_interval_seconds))
+    if not os.getenv("PYTEST_CURRENT_TEST"):
+        news_task = asyncio.create_task(_background_news_loop(3600))
+        alerts_task = asyncio.create_task(_background_eod_alerts_loop(900))
     try:
         yield
     finally:
-        if sync_task is not None:
-            sync_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await sync_task
+        for task in (sync_task, news_task, alerts_task):
+            if task is not None:
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
 
 
 def create_app() -> FastAPI:
@@ -93,6 +126,7 @@ def create_app() -> FastAPI:
     for route_module in (
         health,
         auth,
+        admin,
         stocks,
         analysis,
         portfolio,

@@ -16,8 +16,30 @@ class RegisterRequest(BaseModel):
     password: str = Field(..., min_length=8, max_length=128)
 
 
-class LoginRequest(BaseModel):
+class RegisterOtpVerifyRequest(BaseModel):
     email: str = Field(..., min_length=5, max_length=255)
+    otp: str = Field(..., min_length=6, max_length=6)
+
+
+class RegisterSendOtpResponse(BaseModel):
+    status: str
+    message: str
+    email: str
+    delivery: str
+    expires_in_minutes: int = 10
+    dev_otp: str | None = None
+
+
+class RegisterVerifyResponse(BaseModel):
+    status: str
+    message: str
+    email: str
+    pending_approval: bool = True
+
+
+class LoginRequest(BaseModel):
+    username: str | None = Field(default=None, min_length=1, max_length=255)
+    email: str | None = Field(default=None, min_length=1, max_length=255)
     password: str = Field(..., min_length=1, max_length=128)
 
 
@@ -45,6 +67,63 @@ class UserResponse(BaseModel):
     auth_provider: str
     preferred_model: str
     risk_profile: str
+    is_admin: bool = False
+
+
+class AdminUserResponse(UserResponse):
+    is_active: bool
+    email_verified: bool = True
+    created_at: str
+
+
+class AdminUserListResponse(BaseModel):
+    total: int
+    active_count: int
+    admin_count: int
+    items: list[AdminUserResponse]
+
+
+class AdminUserCreateRequest(BaseModel):
+    username: str = Field(..., min_length=2, max_length=255)
+    full_name: str = Field(..., min_length=2, max_length=120)
+    password: str = Field(..., min_length=8, max_length=128)
+    preferred_model: Literal["llama3.2", "qwen2.5"] = "llama3.2"
+    risk_profile: Literal["conservative", "moderate", "aggressive"] = "moderate"
+    is_active: bool = True
+    is_admin: bool = False
+
+
+class AdminUserUpdateRequest(BaseModel):
+    full_name: str | None = Field(default=None, min_length=2, max_length=120)
+    password: str | None = Field(default=None, min_length=8, max_length=128)
+    preferred_model: Literal["llama3.2", "qwen2.5"] | None = None
+    risk_profile: Literal["conservative", "moderate", "aggressive"] | None = None
+    is_active: bool | None = None
+    is_admin: bool | None = None
+
+
+class SmtpConfigResponse(BaseModel):
+    configured: bool
+    smtp_host: str
+    smtp_port: int
+    smtp_user: str
+    has_password: bool
+    smtp_from: str
+    smtp_use_tls: bool
+    source: str
+
+
+class SmtpConfigUpdateRequest(BaseModel):
+    smtp_host: str = Field(..., min_length=1, max_length=255)
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_user: str = Field(default="", max_length=255)
+    smtp_password: str | None = Field(default=None, max_length=255)
+    smtp_from: str = Field(default="", max_length=255)
+    smtp_use_tls: bool = True
+
+
+class SmtpTestRequest(BaseModel):
+    recipient_email: str = Field(..., min_length=5, max_length=255)
 
 
 class AuthResponse(BaseModel):
@@ -180,9 +259,66 @@ class PortfolioAnalysisResponse(BaseModel):
 # Watchlist
 # ----------------------------------------------------------------------
 class WatchlistAddRequest(BaseModel):
-    ticker: str = Field(..., min_length=1, max_length=24)
+    ticker: str = Field(..., min_length=1, max_length=30)
+    exchange: Literal["AUTO", "NSE", "BSE", "MCX"] = "AUTO"
     target_price: float | None = Field(default=None, gt=0)
     notes: str = Field(default="", max_length=255)
+
+
+class WatchlistAlertSettingsUpdate(BaseModel):
+    eod_alerts_enabled: bool = True
+    alert_email: str = Field(default="", max_length=255)
+    alert_send_time_ist: str = Field(default="15:45", pattern=r"^\d{2}:\d{2}$")
+
+
+class WatchlistAlertSettingsResponse(BaseModel):
+    eod_alerts_enabled: bool
+    alert_email: str
+    alert_send_time_ist: str
+    last_eod_alert_date: str
+
+
+class WatchlistSendAlertRequest(BaseModel):
+    recipient_email: str | None = Field(default=None, max_length=255)
+
+
+class WatchlistSendAlertResponse(BaseModel):
+    status: str
+    recipient_email: str
+    delivery: str
+    report_date_ist: str
+    items_count: int
+    preview_text: str
+
+
+# ----------------------------------------------------------------------
+# IPO & GMP Alerts
+# ----------------------------------------------------------------------
+class IPOAlertSettingsUpdate(BaseModel):
+    ipo_alerts_enabled: bool = True
+    ipo_alert_email: str = Field(default="", max_length=255)
+
+
+class IPOAlertSettingsResponse(BaseModel):
+    ipo_alerts_enabled: bool
+    ipo_alert_email: str
+    last_ipo_alert_at: str
+    upcoming_count: int = 0
+    gmp_changes_count: int = 0
+
+
+class IPOAlertSendRequest(BaseModel):
+    recipient_email: str | None = Field(default=None, max_length=255)
+
+
+class IPOAlertSendResponse(BaseModel):
+    status: str
+    recipient_email: str
+    delivery: str
+    report_date_ist: str
+    upcoming_count: int
+    gmp_changes_count: int
+    preview_text: str
 
 
 # ----------------------------------------------------------------------

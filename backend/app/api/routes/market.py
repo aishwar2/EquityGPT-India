@@ -7,14 +7,14 @@ from typing import Any
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from app.api.deps import get_repo
+from app.api.deps import get_current_user, get_repo
 from app.core.cache import get_cache
 from app.core.config import get_settings
 from app.core.security import normalize_ticker
 from app.db.repository import MarketRepository
 from app.services.live_market_sync import LiveMarketSyncService
 
-router = APIRouter(prefix="/market", tags=["Live Market Sync"])
+router = APIRouter(prefix="/market", tags=["Live Market Sync"], dependencies=[Depends(get_current_user)])
 
 
 @router.get("/sync-status", summary="Get live market synchronization status")
