@@ -127,10 +127,6 @@ make test
 ---
 # Screenshot of my Project
 <img width="1753" height="3175" alt="image" src="https://github.com/user-attachments/assets/8e1228a8-f489-4563-a649-49cf8bc9fb84" />
-<img width="1753" height="1047" alt="image" src="https://github.com/user-attachments/assets/536c7631-9b62-4935-b0aa-14fa92950514" />
-<img width="1753" height="2199" alt="image" src="https://github.com/user-attachments/assets/e06f0977-32b7-45aa-9a74-3661be7914fe" />
-<img width="1753" height="4637" alt="image" src="https://github.com/user-attachments/assets/73002b57-884a-4365-80e8-d078428d55d9" />
-<img width="1753" height="2123" alt="image" src="https://github.com/user-attachments/assets/555f0bda-e126-41d0-b55d-da19f20b59c8" />
 
 
 
