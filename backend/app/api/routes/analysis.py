@@ -31,6 +31,7 @@ def _build_price_history(stock: dict[str, Any]) -> list[dict[str, Any]]:
     mid = (low_52w + high_52w) / 2.0
     amp = max((high_52w - low_52w) * 0.35, 1.0)
 
+    prev_p = low_52w
     for idx, month in enumerate(months):
         if idx == len(months) - 1:
             price = cmp
@@ -39,10 +40,22 @@ def _build_price_history(stock: dict[str, Any]) -> list[dict[str, Any]]:
             wave = math.sin(progress * math.pi * 1.8 + (seed_hash % 5)) * amp * 0.45
             anchor = low_52w + (cmp - low_52w) * progress
             price = max(low_52w, min(high_52w, anchor + wave * (1 - progress * 0.6)))
+        open_p = round(prev_p if idx > 0 else price * 0.985, 2)
+        close_p = round(price, 2)
+        wick = max(abs(close_p - open_p) * 0.45, price * 0.015)
+        high_p = round(min(high_52w * 1.02, max(open_p, close_p) + wick), 2)
+        low_p = round(max(low_52w * 0.98, min(open_p, close_p) - wick), 2)
+        vol = int((900_000 + ((seed_hash * (idx + 3)) % 2_400_000)) * float(stock.get("volume_ratio", 1.0)))
+        prev_p = close_p
         series.append(
             {
                 "month": month,
-                "price": round(price, 2),
+                "price": close_p,
+                "open": open_p,
+                "high": high_p,
+                "low": low_p,
+                "close": close_p,
+                "volume": vol,
                 "dma_50": round(dma_50 * (0.94 + 0.06 * (idx / 11)), 2),
                 "dma_200": round(dma_200 * (0.95 + 0.05 * (idx / 11)), 2),
                 "mid_band": round(mid, 2),
@@ -129,3 +142,29 @@ async def analyze_stock(
     }
     cache.set_json(cache_key, payload, ttl_seconds=60)
     return payload
+
+
+@router.get("/{ticker}/intraday", summary="Live 1-min and 1-day intraday price chart for NSE, BSE, and MCX")
+async def analyze_stock_intraday(
+    ticker: str,
+    exchange: str = Query(default="AUTO", description="Target exchange: AUTO | NSE | BSE | MCX"),
+    timeframe: str = Query(default="1m", description="Intraday timeframe: 1m | 1D"),
+    repo: MarketRepository = Depends(get_repo),
+) -> dict[str, Any]:
+    """Fetch live 1-minute or 1-day intraday candles and real-time quote in IST."""
+    try:
+        symbol, target_exchange = parse_symbol_and_exchange(ticker, exchange)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    service = LiveMarketSyncService(repo)
+    try:
+        return await service.fetch_intraday_chart(
+            symbol,
+            exchange=target_exchange,
+            timeframe=timeframe,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Live intraday sync failed for {symbol}: {exc}") from exc

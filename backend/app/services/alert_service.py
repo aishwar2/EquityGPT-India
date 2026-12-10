@@ -142,6 +142,97 @@ async def send_user_eod_watchlist_alert(
     }
 
 
+async def send_user_portfolio_news_alert(
+    repo: MarketRepository,
+    user: dict[str, Any],
+    *,
+    recipient_email: str | None = None,
+) -> dict[str, Any]:
+    """Build and email a combined Portfolio P&L, Watchlist, and Stock News Alert report."""
+    from app.services.portfolio_engine import analyze_portfolio
+
+    user_id = int(user["id"])
+    target_email = (recipient_email or user.get("alert_email") or "").strip().lower()
+    if not target_email and "@" in str(user.get("email") or ""):
+        target_email = str(user["email"]).strip().lower()
+    if not target_email or "@" not in target_email:
+        raise ValueError("Please configure a valid email address for portfolio & news alerts.")
+
+    portfolio = repo.get_or_create_default_portfolio(user_id)
+    holdings = repo.get_portfolio_holdings(int(portfolio["id"]))
+    stock_lookup = {str(s["ticker"]).upper(): s for s in repo.list_stocks(limit=500)}
+    p_analysis = analyze_portfolio(holdings, stock_lookup)
+
+    watch_items = enrich_watchlist_items(repo.list_watchlist(user_id), repo)
+    tracked_tickers = {str(h["ticker"]).upper() for h in holdings} | {
+        str(w["ticker"]).upper() for w in watch_items
+    }
+
+    all_news = repo.list_news(limit=50)
+    matched_news: list[dict[str, Any]] = []
+    for n in all_news:
+        rel = {t.strip().upper() for t in str(n.get("related_tickers") or "").split(",") if t.strip()}
+        if rel & tracked_tickers:
+            matched_news.append(n)
+    if not matched_news:
+        matched_news = all_news[:5]
+
+    today_ist = datetime.now(UTC).astimezone(IST_TZ).date().isoformat()
+    lines = [
+        f"MarketMitra AI — Portfolio, Watchlist & Stock News Alert ({today_ist})",
+        f"Account: {user.get('full_name', '')} ({user.get('email', '')})",
+        "",
+        "Portfolio Summary:",
+        f"- Invested: ₹{p_analysis['total_invested']:,.2f} | Current: ₹{p_analysis['current_value']:,.2f}",
+        f"- Today's Gain/Loss: ₹{p_analysis['day_pnl']:+,.2f} ({p_analysis['day_pnl_pct']:+.2f}%)",
+        f"- Total Gain/Loss: ₹{p_analysis['total_pnl']:+,.2f} ({p_analysis['total_pnl_pct']:+.2f}%)",
+        f"- Risk Level: {p_analysis['risk_level']} ({p_analysis['risk_score']:.1f}/100) | Diversification: {p_analysis['diversification_score']:.1f}/100",
+        "",
+    ]
+
+    if p_analysis["holdings"]:
+        lines.append("Top Portfolio Holdings:")
+        for h in p_analysis["holdings"][:10]:
+            lines.append(
+                f"- {h['ticker']}: ₹{h['cmp']:,.2f} | Day ₹{h.get('day_pnl', 0.0):+,.2f} ({h.get('day_pnl_pct', 0.0):+.2f}%) | "
+                f"Total ₹{h['pnl']:+,.2f} ({h['pnl_pct']:+.2f}%) | AI {h['ai_rating']}"
+            )
+        lines.append("")
+
+    if watch_items:
+        lines.append("Watchlist Breakdown:")
+        for w in watch_items[:10]:
+            lines.append(
+                f"- {w['ticker']} [{w.get('exchange', 'NSE')}]: ₹{float(w.get('cmp', 0.0)):,.2f} "
+                f"({float(w.get('day_change_pct', 0.0)):+.2f}%) | AI {w.get('ai_rating', 'Hold')}"
+            )
+        lines.append("")
+
+    lines.append("News Alerts (Portfolio & Watchlist Stocks):")
+    for n in matched_news[:8]:
+        lines.append(
+            f"- [{n.get('sentiment', 'Neutral')}] {n['title']} ({n.get('related_tickers') or n.get('source', 'Market')})"
+        )
+
+    report_body = "\n".join(lines)
+    delivery = send_watchlist_eod_alert_email(
+        to_email=target_email,
+        recipient_name=str(user.get("full_name") or user.get("email") or "Investor"),
+        report_date_ist=today_ist,
+        report_body=report_body,
+        items=watch_items,
+    )
+    return {
+        "status": "sent",
+        "recipient_email": target_email,
+        "delivery": delivery["delivery"],
+        "report_date_ist": today_ist,
+        "items_count": len(p_analysis["holdings"]) + len(watch_items),
+        "news_count": len(matched_news[:8]),
+        "preview_text": delivery["preview_text"],
+    }
+
+
 async def run_due_eod_watchlist_alerts(repo: MarketRepository) -> int:
     """Dispatch scheduled EOD watchlist alerts for users whose IST send time has arrived."""
     now_ist = datetime.now(UTC).astimezone(IST_TZ)

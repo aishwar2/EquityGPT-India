@@ -25,7 +25,12 @@ async def chat_with_advisor(
     user_id = int(user["id"])
     chosen_model = payload.model or user.get("preferred_model")
     try:
-        result = await advisor.ask(payload.message, model=chosen_model, user_id=user_id)
+        result = await advisor.ask(
+            payload.message,
+            model=chosen_model,
+            user_id=user_id,
+            history=payload.history,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return ChatResponse(**result)

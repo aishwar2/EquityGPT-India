@@ -56,7 +56,7 @@ class RefreshTokenRequest(BaseModel):
 
 class UserPreferencesUpdate(BaseModel):
     full_name: str | None = Field(default=None, min_length=2, max_length=120)
-    preferred_model: Literal["llama3.2", "qwen2.5"] | None = None
+    preferred_model: Literal["gemini", "llama3.2", "qwen2.5"] | None = None
     risk_profile: Literal["conservative", "moderate", "aggressive"] | None = None
 
 
@@ -87,7 +87,7 @@ class AdminUserCreateRequest(BaseModel):
     username: str = Field(..., min_length=2, max_length=255)
     full_name: str = Field(..., min_length=2, max_length=120)
     password: str = Field(..., min_length=8, max_length=128)
-    preferred_model: Literal["llama3.2", "qwen2.5"] = "llama3.2"
+    preferred_model: Literal["gemini", "llama3.2", "qwen2.5"] = "gemini"
     risk_profile: Literal["conservative", "moderate", "aggressive"] = "moderate"
     is_active: bool = True
     is_admin: bool = False
@@ -96,7 +96,7 @@ class AdminUserCreateRequest(BaseModel):
 class AdminUserUpdateRequest(BaseModel):
     full_name: str | None = Field(default=None, min_length=2, max_length=120)
     password: str | None = Field(default=None, min_length=8, max_length=128)
-    preferred_model: Literal["llama3.2", "qwen2.5"] | None = None
+    preferred_model: Literal["gemini", "llama3.2", "qwen2.5"] | None = None
     risk_profile: Literal["conservative", "moderate", "aggressive"] | None = None
     is_active: bool | None = None
     is_admin: bool | None = None
@@ -326,7 +326,8 @@ class IPOAlertSendResponse(BaseModel):
 # ----------------------------------------------------------------------
 class ChatRequest(BaseModel):
     message: str = Field(..., min_length=2, max_length=1000)
-    model: Literal["llama3.2", "qwen2.5"] | None = None
+    model: Literal["gemini", "llama3.2", "qwen2.5"] | None = None
+    history: list[dict[str, str]] = Field(default_factory=list, max_length=12)
 
 
 class ChatResponse(BaseModel):

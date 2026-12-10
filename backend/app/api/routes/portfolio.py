@@ -12,7 +12,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from app.api.deps import get_current_user, get_repo
 from app.core.security import normalize_ticker
 from app.db.repository import MarketRepository
-from app.schemas.market import HoldingInput, PortfolioCSVRequest
+from app.schemas.market import HoldingInput, PortfolioCSVRequest, WatchlistSendAlertRequest
+from app.services.alert_service import send_user_portfolio_news_alert
 from app.services.live_market_sync import LiveMarketSyncService
 from app.services.portfolio_engine import analyze_portfolio, parse_portfolio_csv
 
@@ -41,12 +42,17 @@ async def _resolve_portfolio_lookup(
     """Build stock lookup for all holdings, resolving missing NSE/BSE/MCX tickers live."""
     lookup: dict[str, dict[str, Any]] = {}
     to_fetch: list[str] = []
+    db_stocks = (
+        {}
+        if force_sync
+        else {str(s["ticker"]).upper(): s for s in repo.list_stocks(limit=500)}
+    )
 
     for item in holdings:
         sym = str(item.get("ticker") or "").strip().upper()
         if not sym or sym in lookup:
             continue
-        cached_stock = None if force_sync else repo.get_stock_by_ticker(sym)
+        cached_stock = db_stocks.get(sym)
         if cached_stock is not None:
             lookup[sym] = cached_stock
         elif sym not in to_fetch:
@@ -77,11 +83,36 @@ async def _analyze_holdings(
     repo: MarketRepository,
     *,
     portfolio_name: str,
+    user_id: int | None = None,
     force_sync: bool = False,
 ) -> dict[str, Any]:
     lookup = await _resolve_portfolio_lookup(holdings, repo, force_sync=force_sync)
     analysis = analyze_portfolio(holdings, lookup)
     analysis["portfolio_name"] = portfolio_name
+
+    # Attach live news alerts matching user's Portfolio & Watchlist stocks
+    portfolio_tickers = {str(h.get("ticker") or "").upper() for h in holdings}
+    watch_tickers = (
+        {str(w.get("ticker") or "").upper() for w in repo.list_watchlist(user_id)}
+        if user_id is not None
+        else set()
+    )
+    tracked = portfolio_tickers | watch_tickers
+    all_news = repo.list_news(limit=40)
+    news_alerts: list[dict[str, Any]] = []
+    for n in all_news:
+        rel = {t.strip().upper() for t in str(n.get("related_tickers") or "").split(",") if t.strip()}
+        matched = sorted(rel & tracked)
+        if matched:
+            scope = []
+            if rel & portfolio_tickers:
+                scope.append("Portfolio")
+            if rel & watch_tickers:
+                scope.append("Watchlist")
+            news_alerts.append({**n, "matched_tickers": matched, "matched_scope": " & ".join(scope)})
+    if not news_alerts and all_news:
+        news_alerts = [{**n, "matched_tickers": [], "matched_scope": "Market"} for n in all_news[:5]]
+    analysis["news_alerts"] = news_alerts[:12]
     return analysis
 
 
@@ -90,10 +121,11 @@ async def get_portfolio_analysis(
     user: dict[str, Any] = Depends(get_current_user),
     repo: MarketRepository = Depends(get_repo),
 ) -> dict[str, Any]:
-    """Return full P&L, sector allocation, risk score, diversification score, and AI suggestions."""
-    portfolio = repo.get_or_create_default_portfolio(int(user["id"]))
+    """Return full P&L, month-wise P&L, sector allocation, news alerts, and AI suggestions."""
+    user_id = int(user["id"])
+    portfolio = repo.get_or_create_default_portfolio(user_id)
     holdings = repo.get_portfolio_holdings(int(portfolio["id"]))
-    return await _analyze_holdings(holdings, repo, portfolio_name=str(portfolio["name"]))
+    return await _analyze_holdings(holdings, repo, portfolio_name=str(portfolio["name"]), user_id=user_id)
 
 
 @router.post("/sync", summary="Refresh live market prices for all portfolio holdings")
@@ -102,9 +134,36 @@ async def sync_portfolio_prices(
     repo: MarketRepository = Depends(get_repo),
 ) -> dict[str, Any]:
     """Force live quote & fundamental sync across every holding in the user's portfolio."""
-    portfolio = repo.get_or_create_default_portfolio(int(user["id"]))
+    user_id = int(user["id"])
+    portfolio = repo.get_or_create_default_portfolio(user_id)
     holdings = repo.get_portfolio_holdings(int(portfolio["id"]))
-    return await _analyze_holdings(holdings, repo, portfolio_name=str(portfolio["name"]), force_sync=True)
+    return await _analyze_holdings(
+        holdings,
+        repo,
+        portfolio_name=str(portfolio["name"]),
+        user_id=user_id,
+        force_sync=True,
+    )
+
+
+@router.post("/alerts/send-now", summary="Send Portfolio, Watchlist & News alert email")
+async def send_portfolio_alert_now(
+    payload: WatchlistSendAlertRequest | None = None,
+    user: dict[str, Any] = Depends(get_current_user),
+    repo: MarketRepository = Depends(get_repo),
+) -> dict[str, Any]:
+    """Email a combined Portfolio P&L, Watchlist, and Stock News alert report immediately."""
+    recipient = (payload.recipient_email if payload else None) or str(user.get("alert_email") or "")
+    if not recipient and "@" in str(user.get("email") or ""):
+        recipient = str(user["email"])
+    if not recipient or "@" not in recipient or "." not in recipient.split("@")[-1]:
+        raise HTTPException(status_code=422, detail="Please enter a valid recipient email address.")
+    try:
+        return await send_user_portfolio_news_alert(repo, user, recipient_email=recipient)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Unable to deliver portfolio alert: {exc}") from exc
 
 
 @router.post("/upload-csv", summary="Upload CSV holdings (Ticker,Qty,BuyPrice) and save portfolio")

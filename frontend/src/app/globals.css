@@ -4,40 +4,40 @@
 
 @layer base {
   :root {
-    --background: 210 25% 98%;
+    --background: 208 75% 97%;
     --foreground: 222 47% 11%;
-    --card: 0 0% 100%;
+    --card: 208 60% 99.5%;
     --card-foreground: 222 47% 11%;
-    --primary: 160 84% 39%;
+    --primary: 204 92% 46%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 214 32% 94%;
+    --secondary: 208 60% 93%;
     --secondary-foreground: 222 47% 11%;
-    --muted: 214 32% 94%;
-    --muted-foreground: 215 16% 47%;
-    --accent: 217 91% 60%;
+    --muted: 208 55% 93%;
+    --muted-foreground: 215 22% 44%;
+    --accent: 199 89% 48%;
     --accent-foreground: 0 0% 100%;
-    --border: 214 32% 89%;
-    --input: 214 32% 89%;
-    --ring: 160 84% 39%;
+    --border: 209 50% 86%;
+    --input: 209 50% 86%;
+    --ring: 204 92% 46%;
     --radius: 0.85rem;
   }
 
   .dark {
-    --background: 224 42% 6%;
+    --background: 222 47% 7%;
     --foreground: 210 40% 98%;
-    --card: 222 39% 10%;
+    --card: 221 42% 11%;
     --card-foreground: 210 40% 98%;
-    --primary: 160 84% 43%;
+    --primary: 199 92% 55%;
     --primary-foreground: 222 47% 11%;
-    --secondary: 220 28% 15%;
+    --secondary: 218 34% 16%;
     --secondary-foreground: 210 40% 98%;
-    --muted: 220 28% 15%;
-    --muted-foreground: 215 20% 65%;
-    --accent: 217 91% 60%;
+    --muted: 218 34% 16%;
+    --muted-foreground: 215 24% 68%;
+    --accent: 211 94% 58%;
     --accent-foreground: 210 40% 98%;
-    --border: 218 26% 18%;
-    --input: 218 26% 18%;
-    --ring: 160 84% 43%;
+    --border: 217 30% 20%;
+    --input: 217 30% 20%;
+    --ring: 199 92% 55%;
   }
 }
 
@@ -50,6 +50,8 @@ body {
   max-width: 100%;
   overflow-x: hidden;
   -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  scroll-behavior: smooth;
 }
 
 body {
@@ -69,24 +71,24 @@ body {
 
 /* Institutional Glassmorphism Surfaces */
 .glass-card {
-  background: linear-gradient(145deg, rgba(255, 255, 255, 0.82), rgba(255, 255, 255, 0.68));
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.9), rgba(235, 245, 255, 0.78));
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
-  border: 1px solid rgba(148, 163, 184, 0.25);
-  box-shadow: 0 10px 30px -12px rgba(15, 23, 42, 0.08);
+  border: 1px solid rgba(56, 189, 248, 0.24);
+  box-shadow: 0 10px 30px -12px rgba(14, 116, 214, 0.12);
 }
 
 .dark .glass-card {
-  background: linear-gradient(145deg, rgba(17, 25, 45, 0.84), rgba(11, 18, 34, 0.72));
+  background: linear-gradient(145deg, rgba(16, 28, 52, 0.86), rgba(11, 19, 38, 0.76));
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
-  border: 1px solid rgba(148, 163, 184, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.18);
   box-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.55);
 }
 
 .gradient-mesh {
   background-image:
-    radial-gradient(at 12% 10%, rgba(16, 185, 129, 0.12) 0px, transparent 48%),
-    radial-gradient(at 88% 15%, rgba(59, 130, 246, 0.11) 0px, transparent 45%),
-    radial-gradient(at 50% 90%, rgba(139, 92, 246, 0.08) 0px, transparent 50%);
+    radial-gradient(at 12% 10%, rgba(14, 165, 233, 0.17) 0px, transparent 48%),
+    radial-gradient(at 88% 15%, rgba(56, 189, 248, 0.16) 0px, transparent 45%),
+    radial-gradient(at 50% 90%, rgba(59, 130, 246, 0.12) 0px, transparent 50%);
 }

@@ -29,6 +29,7 @@ export default function SettingsPage() {
     database: string;
     cache: string;
     ollama: string;
+    gemini?: string;
   } | null>(null);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [syncInfo, setSyncInfo] = useState<{
@@ -90,7 +91,7 @@ export default function SettingsPage() {
     <div className="space-y-6 max-w-4xl">
       <div>
         <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-          <Settings className="h-6 w-6 text-emerald-400" />
+          <Settings className="h-6 w-6 text-sky-600 dark:text-sky-400" />
           Platform Settings &amp; System Diagnostics
         </h1>
         <p className="text-sm text-muted-foreground">
@@ -113,7 +114,7 @@ export default function SettingsPage() {
               className={cn(
                 "flex items-center justify-center gap-2 rounded-xl border p-3 text-sm font-semibold transition-all",
                 theme === "dark"
-                  ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-400"
+                  ? "border-sky-500/40 bg-sky-500/15 text-sky-700 dark:text-sky-300"
                   : "border-border hover:bg-secondary"
               )}
             >
@@ -124,7 +125,7 @@ export default function SettingsPage() {
               className={cn(
                 "flex items-center justify-center gap-2 rounded-xl border p-3 text-sm font-semibold transition-all",
                 theme === "light"
-                  ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-500"
+                  ? "border-sky-500/40 bg-sky-500/15 text-sky-700 dark:text-sky-300"
                   : "border-border hover:bg-secondary"
               )}
             >
@@ -138,25 +139,31 @@ export default function SettingsPage() {
           <CardHeader className="mb-0">
             <CardTitle className="text-base flex items-center gap-2">
               <Cpu className="h-4 w-4 text-blue-400" />
-              Ollama AI Model &amp; Risk Profile
+              AI Advisor Engine &amp; Risk Profile
             </CardTitle>
           </CardHeader>
 
           <div>
-            <label className="text-xs text-muted-foreground">Default Local LLM</label>
-            <div className="mt-1.5 grid grid-cols-2 gap-2">
-              {(["llama3.2", "qwen2.5"] as const).map((m) => (
+            <label className="text-xs text-muted-foreground">Preferred AI Model</label>
+            <div className="mt-1.5 grid grid-cols-3 gap-2">
+              {(
+                [
+                  { id: "gemini", label: "Gemini 3.5 AI" },
+                  { id: "llama3.2", label: "Llama 3.2" },
+                  { id: "qwen2.5", label: "Qwen 2.5" },
+                ] as const
+              ).map((m) => (
                 <button
-                  key={m}
-                  onClick={() => setSelectedModel(m)}
+                  key={m.id}
+                  onClick={() => setSelectedModel(m.id)}
                   className={cn(
                     "rounded-xl border px-3 py-2 text-xs font-semibold",
-                    selectedModel === m
-                      ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-400"
+                    selectedModel === m.id
+                      ? "border-sky-500/40 bg-sky-500/15 text-sky-700 dark:text-sky-300"
                       : "border-border hover:bg-secondary"
                   )}
                 >
-                  {m === "llama3.2" ? "Llama 3.2" : "Qwen 2.5"}
+                  {m.label}
                 </button>
               ))}
             </div>
@@ -180,7 +187,7 @@ export default function SettingsPage() {
           <Button size="sm" onClick={savePreferences}>
             Save Preferences
           </Button>
-          {savedMsg && <p className="text-xs text-emerald-400">{savedMsg}</p>}
+          {savedMsg && <p className="text-xs text-sky-600 dark:text-sky-400">{savedMsg}</p>}
         </Card>
       </div>
 
@@ -189,7 +196,7 @@ export default function SettingsPage() {
         <Card className="space-y-3">
           <CardHeader className="mb-0">
             <CardTitle className="text-base flex items-center gap-2">
-              <User className="h-4 w-4 text-emerald-400" />
+              <User className="h-4 w-4 text-sky-600 dark:text-sky-400" />
               Authorized Session
             </CardTitle>
           </CardHeader>
@@ -217,14 +224,14 @@ export default function SettingsPage() {
         <Card className="space-y-3">
           <CardHeader className="mb-0">
             <CardTitle className="text-base flex items-center gap-2">
-              <Shield className="h-4 w-4 text-emerald-400" />
+              <Shield className="h-4 w-4 text-sky-600 dark:text-sky-400" />
               Infrastructure &amp; Security Health
             </CardTitle>
           </CardHeader>
           <div className="space-y-2 text-xs">
             <div className="flex justify-between">
               <span className="text-muted-foreground">API Status</span>
-              <Badge tone="bg-emerald-500/15 text-emerald-400 border-emerald-500/30">
+              <Badge tone="bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30">
                 {health?.status || "checking..."}
               </Badge>
             </div>
@@ -235,6 +242,10 @@ export default function SettingsPage() {
             <div className="flex justify-between">
               <span className="text-muted-foreground">Cache Layer</span>
               <span className="font-mono font-semibold">{health?.cache || "..."}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Gemini Cloud AI</span>
+              <span className="font-mono font-semibold">{health?.gemini || "..."}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-muted-foreground">Ollama LLM Runtime</span>
@@ -260,7 +271,7 @@ export default function SettingsPage() {
               </Button>
             </div>
             <div className="pt-2 border-t border-border text-[11px] text-muted-foreground flex items-center gap-1.5">
-              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+              <CheckCircle2 className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
               JWT · Bcrypt · CSRF Double-Submit · CSP · Rate Limiter Active
             </div>
           </div>

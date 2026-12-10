@@ -52,8 +52,10 @@ BEARISH_KEYWORDS = {
 
 RSS_FEEDS: list[tuple[str, str]] = [
     ("Economic Times", "https://economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms"),
+    ("Economic Times IPO", "https://economictimes.indiatimes.com/markets/ipos/fpos/rssfeeds/14655708.cms"),
     ("Livemint", "https://www.livemint.com/rss/markets"),
-    ("Business Standard", "https://www.business-standard.com/rss/markets-106.rss"),
+    ("CNBC TV18", "https://www.cnbctv18.com/commonfeeds/v1/cne/rss/market.xml"),
+    ("Hindu BusinessLine", "https://www.thehindubusinessline.com/markets/feeder/default.rss"),
 ]
 
 
@@ -118,6 +120,7 @@ class NewsEngine:
         ticker: str | None = None,
         limit: int = 25,
         today_only: bool = True,
+        search: str | None = None,
     ) -> dict[str, Any]:
         """Return filtered news items (prioritizing today's IST news) plus sentiment distribution."""
         today_str, today_start_utc = ist_today_bounds()
@@ -129,6 +132,7 @@ class NewsEngine:
                 ticker=ticker,
                 limit=limit,
                 published_after=today_start_utc,
+                search=search,
             )
         if not items:
             items = self.repo.list_news(
@@ -136,11 +140,27 @@ class NewsEngine:
                 sentiment=sentiment,
                 ticker=ticker,
                 limit=limit,
+                search=search,
             )
 
         bullish = sum(1 for item in items if item["sentiment"] == "Bullish")
         bearish = sum(1 for item in items if item["sentiment"] == "Bearish")
         neutral = sum(1 for item in items if item["sentiment"] == "Neutral")
+        source_counts: dict[str, int] = {}
+        for item in items:
+            src = str(item.get("source") or "Market News")
+            source_counts[src] = source_counts.get(src, 0) + 1
+
+        available_sources = sorted(
+            {
+                "Economic Times",
+                "Economic Times IPO",
+                "Livemint",
+                "CNBC TV18",
+                "Hindu BusinessLine",
+                *source_counts.keys(),
+            }
+        )
 
         return {
             "date": today_str,
@@ -150,7 +170,8 @@ class NewsEngine:
                 "bearish": bearish,
                 "neutral": neutral,
             },
-            "sources": ["Economic Times", "Livemint", "Business Standard", "NSE News"],
+            "source_counts": source_counts,
+            "sources": available_sources,
             "items": [
                 {
                     **item,

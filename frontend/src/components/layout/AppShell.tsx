@@ -11,10 +11,12 @@ import {
   Briefcase,
   ChevronRight,
   Filter,
+  Landmark,
   LayoutDashboard,
   LogOut,
   Menu,
   Moon,
+  Newspaper,
   Rocket,
   Search,
   Settings,
@@ -25,10 +27,13 @@ import {
   X,
 } from "lucide-react";
 
+import { Badge } from "@/components/ui/badge";
 import { LoginGate } from "@/components/layout/LoginGate";
+import { MarketCountdowns } from "@/components/layout/MarketCountdowns";
 import { Button } from "@/components/ui/button";
 import { marketApi } from "@/lib/api";
-import { cn } from "@/lib/utils";
+import type { MarketSearchItem } from "@/lib/types";
+import { cn, formatINR } from "@/lib/utils";
 import { useAppStore } from "@/store/useAppStore";
 
 const NAV_ITEMS = [
@@ -36,6 +41,8 @@ const NAV_ITEMS = [
   { href: "/analysis", label: "Stock Analysis", icon: TrendingUp },
   { href: "/portfolio", label: "Portfolio Analyzer", icon: Briefcase },
   { href: "/ipo", label: "IPO Tracker", icon: Rocket },
+  { href: "/mutual-funds", label: "Mutual Funds", icon: Landmark },
+  { href: "/news", label: "Market News", icon: Newspaper },
   { href: "/advisor", label: "AI Assistant", icon: Bot },
   { href: "/scanner", label: "Market Scanner", icon: Filter },
   { href: "/watchlist", label: "Watchlist", icon: Bookmark },
@@ -57,6 +64,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     hasHydrated,
   } = useAppStore();
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchSuggestions, setSearchSuggestions] = useState<MarketSearchItem[]>([]);
+  const [showSearchDropdown, setShowSearchDropdown] = useState(false);
+  const [searchingUniverse, setSearchingUniverse] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [sessionVerified, setSessionVerified] = useState(false);
 
@@ -81,6 +91,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    // Render immediately from persisted session, and validate token silently in the background
+    setSessionVerified(true);
+
     let cancelled = false;
     marketApi
       .getMe()
@@ -90,12 +103,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         if (state.accessToken && state.refreshToken) {
           state.setAuth(state.accessToken, state.refreshToken, profile);
         }
-        setSessionVerified(true);
       })
       .catch(() => {
         if (cancelled) return;
         useAppStore.getState().logout();
-        setSessionVerified(true);
       });
 
     return () => {
@@ -103,20 +114,61 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     };
   }, [hasHydrated, accessToken, refreshToken]);
 
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!showSearchDropdown || q.length < 1 || !accessToken) {
+      setSearchSuggestions([]);
+      setSearchingUniverse(false);
+      return;
+    }
+    setSearchingUniverse(true);
+    const timer = setTimeout(() => {
+      marketApi
+        .searchUniverse(q, "ALL")
+        .then((res) => setSearchSuggestions(res.items))
+        .catch(() => setSearchSuggestions([]))
+        .finally(() => setSearchingUniverse(false));
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [searchQuery, showSearchDropdown, accessToken]);
+
+  function navigateToAnalysis(tickerSymbol: string, exchange?: string) {
+    const clean = tickerSymbol.trim().toUpperCase();
+    if (!clean) return;
+    setActiveTicker(clean);
+    setSearchQuery("");
+    setSearchSuggestions([]);
+    setShowSearchDropdown(false);
+    const exchParam =
+      exchange && ["NSE", "BSE", "MCX"].includes(exchange.toUpperCase())
+        ? `&exchange=${encodeURIComponent(exchange.toUpperCase())}`
+        : "";
+    router.push(`/analysis?ticker=${encodeURIComponent(clean)}${exchParam}`);
+  }
+
   function handleQuickSearch(e: React.FormEvent) {
     e.preventDefault();
-    const ticker = searchQuery.trim().toUpperCase();
-    if (!ticker) return;
-    setActiveTicker(ticker);
-    setSearchQuery("");
-    router.push(`/analysis?ticker=${encodeURIComponent(ticker)}`);
+    const raw = searchQuery.trim();
+    if (!raw) return;
+    const exactMatch = searchSuggestions.find(
+      (s) => s.ticker.toUpperCase() === raw.toUpperCase()
+    );
+    if (exactMatch) {
+      navigateToAnalysis(exactMatch.ticker, exactMatch.exchange);
+      return;
+    }
+    if (searchSuggestions.length > 0 && raw.includes(" ")) {
+      navigateToAnalysis(searchSuggestions[0].ticker, searchSuggestions[0].exchange);
+      return;
+    }
+    navigateToAnalysis(raw);
   }
 
   if (!hasHydrated || !sessionVerified) {
     return (
       <div className="min-h-screen bg-background gradient-mesh text-foreground flex items-center justify-center p-6">
         <div className="glass-card rounded-2xl px-6 py-5 flex items-center gap-3 text-sm text-muted-foreground">
-          <Activity className="h-5 w-5 text-emerald-400 animate-pulse" />
+          <Activity className="h-5 w-5 text-sky-500 dark:text-sky-400 animate-pulse" />
           <span>Initializing MarketMitra AI...</span>
         </div>
       </div>
@@ -139,12 +191,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 border-r border-border bg-card/75 backdrop-blur-xl z-30">
         <div className="flex h-16 items-center gap-3 border-b border-border px-5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400 to-cyan-500 text-slate-950 shadow-lg shadow-emerald-500/25">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-sky-400 to-blue-600 text-white shadow-lg shadow-sky-500/25">
             <Activity className="h-5 w-5 stroke-[2.5]" />
           </div>
           <div>
             <p className="text-sm font-bold tracking-tight">MarketMitra AI</p>
-            <p className="text-[11px] font-medium text-emerald-500">NSE · BSE Quant Terminal</p>
+            <p className="text-[11px] font-medium text-sky-600 dark:text-sky-400">NSE · BSE Quant Terminal</p>
           </div>
         </div>
 
@@ -159,15 +211,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 className={cn(
                   "group flex items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all",
                   active
-                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 shadow-sm"
+                    ? "bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/30 shadow-sm"
                     : "text-muted-foreground hover:bg-secondary/70 hover:text-foreground"
                 )}
               >
                 <span className="flex items-center gap-3">
-                  <Icon className={cn("h-4 w-4", active ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground group-hover:text-foreground")} />
+                  <Icon className={cn("h-4 w-4", active ? "text-sky-600 dark:text-sky-400" : "text-muted-foreground group-hover:text-foreground")} />
                   {item.label}
                 </span>
-                {active && <ChevronRight className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />}
+                {active && <ChevronRight className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />}
               </Link>
             );
           })}
@@ -177,13 +229,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="rounded-xl border border-border bg-secondary/40 p-3">
             <div className="flex items-center justify-between text-xs">
               <span className="text-muted-foreground">AI Engine</span>
-              <span className="inline-flex items-center gap-1 font-semibold text-emerald-400">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                {selectedModel === "qwen2.5" ? "Qwen 2.5" : "Llama 3.2"}
+              <span className="inline-flex items-center gap-1 font-semibold text-sky-600 dark:text-sky-400">
+                <span className="h-1.5 w-1.5 rounded-full bg-sky-500 dark:bg-sky-400 animate-pulse" />
+                {selectedModel === "gemini"
+                  ? "Gemini AI"
+                  : selectedModel === "qwen2.5"
+                    ? "Qwen 2.5"
+                    : "Llama 3.2"}
               </span>
             </div>
             <p className="mt-1 text-[11px] text-muted-foreground">
-              Ollama + Grounded DB Quant RAG
+              Gemini + Grounded DB Quant RAG
             </p>
           </div>
 
@@ -191,7 +247,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="flex-1 min-w-0">
               <p className="truncate text-xs font-semibold text-foreground">{user.full_name}</p>
               <p
-                className="mt-0.5 truncate text-xs font-mono text-emerald-700 dark:text-emerald-400"
+                className="mt-0.5 truncate text-xs font-mono text-sky-700 dark:text-sky-400"
                 title={user.email}
               >
                 {user.email.includes("@") ? user.email : `Username: ${user.email}`}
@@ -219,12 +275,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="relative z-10 flex w-72 max-w-[82vw] flex-col bg-card/95 backdrop-blur-xl border-r border-border p-4">
             <div className="flex items-center justify-between pb-4 border-b border-border">
               <div className="flex items-center gap-2.5">
-                <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400 to-cyan-500 text-slate-950">
+                <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-sky-400 to-blue-600 text-white">
                   <Activity className="h-4 w-4 stroke-[2.5]" />
                 </div>
                 <div>
                   <p className="text-sm font-bold leading-tight">MarketMitra AI</p>
-                  <p className="text-[10px] font-medium text-emerald-500">NSE · BSE Terminal</p>
+                  <p className="text-[10px] font-medium text-sky-600 dark:text-sky-400">NSE · BSE Terminal</p>
                 </div>
               </div>
               <button
@@ -247,7 +303,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     className={cn(
                       "flex items-center justify-between rounded-xl px-3.5 py-3 text-sm font-medium transition-colors",
                       active
-                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30"
+                        ? "bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/30"
                         : "text-muted-foreground hover:bg-secondary/70 hover:text-foreground"
                     )}
                   >
@@ -255,7 +311,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       <Icon className="h-4 w-4" />
                       {item.label}
                     </span>
-                    {active && <ChevronRight className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />}
+                    {active && <ChevronRight className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />}
                   </Link>
                 );
               })}
@@ -263,16 +319,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="border-t border-border pt-3 space-y-2.5">
               <div className="rounded-xl border border-border bg-secondary/40 px-3 py-2 flex items-center justify-between text-xs">
                 <span className="text-muted-foreground">AI Engine</span>
-                <span className="inline-flex items-center gap-1 font-semibold text-emerald-400">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                  {selectedModel === "qwen2.5" ? "Qwen 2.5" : "Llama 3.2"}
+                <span className="inline-flex items-center gap-1 font-semibold text-sky-600 dark:text-sky-400">
+                  <span className="h-1.5 w-1.5 rounded-full bg-sky-500 dark:bg-sky-400 animate-pulse" />
+                  {selectedModel === "gemini"
+                    ? "Gemini AI"
+                    : selectedModel === "qwen2.5"
+                      ? "Qwen 2.5"
+                      : "Llama 3.2"}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-secondary/30 px-3 py-2.5">
                 <div className="flex-1 min-w-0">
                   <p className="truncate text-xs font-semibold text-foreground">{user.full_name}</p>
                   <p
-                    className="mt-0.5 truncate text-xs font-mono text-emerald-400"
+                    className="mt-0.5 truncate text-xs font-mono text-sky-700 dark:text-sky-400"
                     title={user.email}
                   >
                     {user.email.includes("@") ? user.email : `Username: ${user.email}`}
@@ -307,34 +367,98 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Menu className="h-4 w-4" />
             </button>
 
-            <form onSubmit={handleQuickSearch} className="relative flex-1 min-w-0">
-              <Search className="pointer-events-none absolute left-3 top-3 sm:left-3.5 h-4 w-4 text-muted-foreground" />
-              <input
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search NSE, BSE, MCX (RELIANCE, WIPRO, GOLD...)"
-                className="h-10 w-full rounded-xl border border-border bg-card/70 pl-9 sm:pl-10 pr-3 sm:pr-20 text-base sm:text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
-              />
-              <span className="pointer-events-none absolute right-3 top-2.5 hidden sm:inline-flex rounded-md border border-border px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground">
-                ENTER
-              </span>
+            <form onSubmit={handleQuickSearch} className="relative flex-1 min-w-0 flex items-center gap-2">
+              <div className="relative flex-1 min-w-0">
+                <Search className="pointer-events-none absolute left-3 top-3 sm:left-3.5 h-4 w-4 text-muted-foreground" />
+                <input
+                  value={searchQuery}
+                  onFocus={() => setShowSearchDropdown(true)}
+                  onBlur={() => setTimeout(() => setShowSearchDropdown(false), 180)}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value.toUpperCase());
+                    setShowSearchDropdown(true);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") setShowSearchDropdown(false);
+                  }}
+                  placeholder="Search NSE, BSE, MCX (RELIANCE, WIPRO, GOLD...)"
+                  className="h-10 w-full rounded-xl border border-border bg-card/70 pl-9 sm:pl-10 pr-3 sm:pr-16 text-base sm:text-sm font-mono uppercase placeholder:font-sans placeholder:normal-case placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-sky-500/40"
+                />
+                <span className="pointer-events-none absolute right-3 top-2.5 hidden md:inline-flex rounded-md border border-border px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground">
+                  ENTER
+                </span>
+                <button
+                  type="submit"
+                  aria-label="Analyze ticker"
+                  className="sm:hidden absolute right-1.5 top-1/2 -translate-y-1/2 rounded-lg bg-sky-600 px-2.5 py-1 text-[11px] font-bold text-white shadow-sm active:scale-95"
+                >
+                  Go
+                </button>
+
+                {showSearchDropdown && searchQuery.trim().length >= 1 && (
+                  <div className="absolute left-0 right-0 top-11 z-40 max-h-72 overflow-y-auto rounded-xl border border-border bg-card/95 backdrop-blur-xl shadow-2xl divide-y divide-border/60">
+                    {searchingUniverse && searchSuggestions.length === 0 ? (
+                      <div className="px-3.5 py-3 text-xs text-muted-foreground">
+                        Searching NSE, BSE &amp; MCX...
+                      </div>
+                    ) : searchSuggestions.length === 0 ? (
+                      <div className="px-3.5 py-3 text-xs text-muted-foreground">
+                        Press Enter or Analyze to resolve &quot;{searchQuery.trim().toUpperCase()}&quot; live.
+                      </div>
+                    ) : (
+                      searchSuggestions.map((item) => (
+                        <button
+                          key={`${item.exchange}:${item.ticker}`}
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            navigateToAnalysis(item.ticker, item.exchange);
+                          }}
+                          className="w-full px-3.5 py-2.5 text-left hover:bg-secondary/70 flex items-center justify-between gap-2 transition-colors"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold font-mono text-foreground">{item.ticker}</p>
+                            <p className="text-[11px] text-muted-foreground truncate">
+                              {item.name}
+                              {item.sector ? ` · ${item.sector}` : ""}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            {item.cmp !== null && item.cmp !== undefined && (
+                              <span className="text-xs font-mono font-semibold text-foreground">
+                                {formatINR(item.cmp)}
+                              </span>
+                            )}
+                            <Badge className="text-[10px] font-mono">{item.exchange}</Badge>
+                          </div>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+              <Button type="submit" size="sm" className="hidden sm:inline-flex shrink-0 h-10 px-3.5">
+                Analyze
+              </Button>
             </form>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <div className="hidden md:flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
-              <span className="h-2 w-2 rounded-full bg-emerald-500 dark:bg-emerald-400 animate-pulse" />
-              NSE Live Pulse
+            <MarketCountdowns variant="header" />
+
+            <div className="hidden md:flex items-center gap-2 rounded-xl border border-sky-500/30 bg-sky-500/10 px-3 py-1.5 text-xs font-medium text-sky-700 dark:text-sky-300">
+              <span className="h-2 w-2 rounded-full bg-sky-500 dark:bg-sky-400 animate-pulse" />
+              NSE · BSE · MCX
             </div>
 
             <Link
               href="/settings"
-              className="flex items-center gap-1.5 rounded-xl border border-border bg-card/80 px-2.5 py-1.5 text-xs hover:border-emerald-500/40 transition-colors max-w-[140px] sm:max-w-[210px]"
+              className="flex items-center gap-1.5 rounded-xl border border-border bg-card/80 px-2 sm:px-2.5 py-1.5 text-xs hover:border-sky-500/40 transition-colors max-w-[96px] sm:max-w-[210px]"
               title={`Signed in as ${user.full_name} (${user.email})`}
             >
-              <User className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+              <User className="h-3.5 w-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
               <span className="truncate font-semibold text-foreground">
-                {user.email}
+                {user.email.split("@")[0]}
               </span>
             </Link>
 
@@ -365,7 +489,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Mobile Bottom Navigation */}
       <nav
         aria-label="Mobile quick navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 border-t border-border bg-card/90 backdrop-blur-xl px-1.5 py-1.5"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 border-t border-border bg-card/95 backdrop-blur-2xl px-1.5 pt-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))] shadow-[0_-8px_24px_-12px_rgba(14,116,214,0.18)]"
       >
         <div className="grid grid-cols-5 gap-1 max-w-md mx-auto">
           {[
@@ -381,9 +505,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 key={item.href}
                 href={item.href}
                 className={cn(
-                  "flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-medium transition-colors",
+                  "flex flex-col items-center justify-center gap-0.5 min-h-[46px] rounded-xl py-1.5 text-[11px] font-medium transition-colors",
                   active
-                    ? "bg-emerald-500/15 text-emerald-400 font-semibold"
+                    ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 font-semibold"
                     : "text-muted-foreground hover:text-foreground"
                 )}
               >
@@ -396,9 +520,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             type="button"
             onClick={() => setMobileOpen(true)}
             className={cn(
-              "flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-medium transition-colors",
-              ["/ipo", "/scanner", "/watchlist", "/settings", "/admin"].includes(pathname)
-                ? "bg-emerald-500/15 text-emerald-400 font-semibold"
+              "flex flex-col items-center justify-center gap-0.5 min-h-[46px] rounded-xl py-1.5 text-[11px] font-medium transition-colors",
+              ["/ipo", "/mutual-funds", "/news", "/scanner", "/watchlist", "/settings", "/admin"].includes(pathname)
+                ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 font-semibold"
                 : "text-muted-foreground hover:text-foreground"
             )}
           >

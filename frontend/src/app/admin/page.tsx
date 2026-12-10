@@ -25,7 +25,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { marketApi } from "@/lib/api";
-import type { AdminUserItem } from "@/lib/types";
+import type { AdminUserItem, AIModelOption } from "@/lib/types";
 import { formatUserHandle } from "@/lib/utils";
 import { useAppStore } from "@/store/useAppStore";
 
@@ -49,7 +49,7 @@ export default function AdminUsersPage() {
   const [newFullName, setNewFullName] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [showNewPassword, setShowNewPassword] = useState(false);
-  const [newModel, setNewModel] = useState<"llama3.2" | "qwen2.5">("llama3.2");
+  const [newModel, setNewModel] = useState<AIModelOption>("gemini");
   const [newRisk, setNewRisk] = useState<"conservative" | "moderate" | "aggressive">("moderate");
   const [newIsActive, setNewIsActive] = useState(true);
   const [creating, setCreating] = useState(false);
@@ -58,7 +58,7 @@ export default function AdminUsersPage() {
   const [editingUser, setEditingUser] = useState<AdminUserItem | null>(null);
   const [editFullName, setEditFullName] = useState("");
   const [editPassword, setEditPassword] = useState("");
-  const [editModel, setEditModel] = useState<"llama3.2" | "qwen2.5">("llama3.2");
+  const [editModel, setEditModel] = useState<AIModelOption>("gemini");
   const [editRisk, setEditRisk] = useState<"conservative" | "moderate" | "aggressive">("moderate");
   const [savingEdit, setSavingEdit] = useState(false);
 
@@ -288,7 +288,7 @@ export default function AdminUsersPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-            <ShieldCheck className="h-6 w-6 text-emerald-400" />
+            <ShieldCheck className="h-6 w-6 text-sky-600 dark:text-sky-400" />
             Admin Control Center
           </h1>
           <p className="text-sm text-muted-foreground">
@@ -316,10 +316,10 @@ export default function AdminUsersPage() {
         </Card>
         <Card>
           <p className="text-[11px] sm:text-xs text-muted-foreground flex items-center gap-1.5">
-            <UserCheck className="h-3.5 w-3.5 text-emerald-400" />
+            <UserCheck className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
             Active Access
           </p>
-          <p className="mt-1.5 text-xl sm:text-2xl font-bold font-mono text-emerald-400">
+          <p className="mt-1.5 text-xl sm:text-2xl font-bold font-mono text-sky-600 dark:text-sky-400">
             {stats.active_count}
           </p>
         </Card>
@@ -341,8 +341,8 @@ export default function AdminUsersPage() {
       )}
 
       {notice && (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-700 dark:text-emerald-300">
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+        <div className="flex items-center gap-2 rounded-xl border border-sky-500/30 bg-sky-500/10 px-4 py-2.5 text-xs text-sky-800 dark:text-sky-300">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" />
           <span>{notice}</span>
         </div>
       )}
@@ -357,7 +357,7 @@ export default function AdminUsersPage() {
           <Badge
             tone={
               smtpConfigured
-                ? "border-emerald-500/30 bg-emerald-500/15 text-emerald-400"
+                ? "border-sky-500/30 bg-sky-500/15 text-sky-700 dark:text-sky-300"
                 : "border-amber-500/30 bg-amber-500/15 text-amber-400"
             }
           >
@@ -374,7 +374,7 @@ export default function AdminUsersPage() {
               setSmtpPort("587");
               setSmtpUseTls(true);
             }}
-            className="rounded-lg border border-border bg-secondary/50 px-2.5 py-1 font-medium hover:border-emerald-500/40"
+            className="rounded-lg border border-border bg-secondary/50 px-2.5 py-1 font-medium hover:border-sky-500/40"
           >
             Gmail (587 STARTTLS)
           </button>
@@ -385,7 +385,7 @@ export default function AdminUsersPage() {
               setSmtpPort("465");
               setSmtpUseTls(false);
             }}
-            className="rounded-lg border border-border bg-secondary/50 px-2.5 py-1 font-medium hover:border-emerald-500/40"
+            className="rounded-lg border border-border bg-secondary/50 px-2.5 py-1 font-medium hover:border-sky-500/40"
           >
             Gmail SSL (465)
           </button>
@@ -396,7 +396,7 @@ export default function AdminUsersPage() {
               setSmtpPort("587");
               setSmtpUseTls(true);
             }}
-            className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 font-medium text-emerald-300 hover:bg-emerald-500/20"
+            className="rounded-lg border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 font-medium text-sky-700 dark:text-sky-300 hover:bg-sky-500/20"
           >
             Brevo (Free 300/day · 587)
           </button>
@@ -407,7 +407,7 @@ export default function AdminUsersPage() {
               setSmtpPort("587");
               setSmtpUseTls(true);
             }}
-            className="rounded-lg border border-border bg-secondary/50 px-2.5 py-1 font-medium hover:border-emerald-500/40"
+            className="rounded-lg border border-border bg-secondary/50 px-2.5 py-1 font-medium hover:border-sky-500/40"
           >
             Outlook / M365
           </button>
@@ -472,7 +472,7 @@ export default function AdminUsersPage() {
                 type="checkbox"
                 checked={smtpUseTls}
                 onChange={(e) => setSmtpUseTls(e.target.checked)}
-                className="h-4 w-4 accent-emerald-500"
+                className="h-4 w-4 accent-sky-500"
               />
               Use STARTTLS
             </label>
@@ -506,7 +506,7 @@ export default function AdminUsersPage() {
 
       {/* Create Authorized User Panel */}
       {showCreateForm && (
-        <Card className="border-emerald-500/30 space-y-4">
+        <Card className="border-sky-500/30 space-y-4">
           <CardHeader className="mb-0">
             <CardTitle className="text-base">Provision Authorized Account</CardTitle>
           </CardHeader>
@@ -563,9 +563,10 @@ export default function AdminUsersPage() {
                 <label className="text-[11px] font-medium text-muted-foreground">AI Model</label>
                 <select
                   value={newModel}
-                  onChange={(e) => setNewModel(e.target.value as "llama3.2" | "qwen2.5")}
+                  onChange={(e) => setNewModel(e.target.value as AIModelOption)}
                   className="h-11 sm:h-10 w-full rounded-xl border border-border bg-background/70 px-3 text-base sm:text-sm"
                 >
+                  <option value="gemini">Gemini 3.5 AI</option>
                   <option value="llama3.2">Llama 3.2</option>
                   <option value="qwen2.5">Qwen 2.5</option>
                 </select>
@@ -589,7 +590,7 @@ export default function AdminUsersPage() {
                   type="checkbox"
                   checked={newIsActive}
                   onChange={(e) => setNewIsActive(e.target.checked)}
-                  className="h-4 w-4 accent-emerald-500"
+                  className="h-4 w-4 accent-sky-500"
                 />
                 Active Access
               </label>
@@ -654,7 +655,7 @@ export default function AdminUsersPage() {
                         <Badge
                           tone={
                             u.is_active
-                              ? "border-emerald-500/30 bg-emerald-500/15 text-emerald-400"
+                              ? "border-sky-500/30 bg-sky-500/15 text-sky-700 dark:text-sky-300"
                               : u.email_verified
                                 ? "border-amber-500/30 bg-amber-500/15 text-amber-400"
                                 : "border-rose-500/30 bg-rose-500/15 text-rose-400"
@@ -696,7 +697,7 @@ export default function AdminUsersPage() {
                           </>
                         ) : (
                           <>
-                            <UserCheck className="h-3.5 w-3.5 text-emerald-400" /> Approve
+                            <UserCheck className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" /> Approve
                           </>
                         )}
                       </Button>
@@ -760,7 +761,7 @@ export default function AdminUsersPage() {
                           <Badge
                             tone={
                               u.is_active
-                                ? "border-emerald-500/30 bg-emerald-500/15 text-emerald-400"
+                                ? "border-sky-500/30 bg-sky-500/15 text-sky-700 dark:text-sky-300"
                                 : u.email_verified
                                   ? "border-amber-500/30 bg-amber-500/15 text-amber-400"
                                   : "border-rose-500/30 bg-rose-500/15 text-rose-400"
@@ -865,9 +866,10 @@ export default function AdminUsersPage() {
                   <label className="text-[11px] font-medium text-muted-foreground">AI Model</label>
                   <select
                     value={editModel}
-                    onChange={(e) => setEditModel(e.target.value as "llama3.2" | "qwen2.5")}
+                    onChange={(e) => setEditModel(e.target.value as AIModelOption)}
                     className="h-11 sm:h-10 w-full rounded-xl border border-border bg-background/70 px-3 text-base sm:text-sm"
                   >
+                    <option value="gemini">Gemini 3.5 AI</option>
                     <option value="llama3.2">Llama 3.2</option>
                     <option value="qwen2.5">Qwen 2.5</option>
                   </select>

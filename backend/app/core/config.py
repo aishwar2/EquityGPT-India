@@ -7,8 +7,28 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
-
 BASE_DIR = Path(__file__).resolve().parents[2]
+
+
+def _load_dotenv_file(env_path: Path) -> None:
+    """Load GEMINI_* settings from a local .env file without altering DB/Docker env defaults."""
+    if not env_path.is_file():
+        return
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        if not key.startswith("GEMINI_"):
+            continue
+        value = value.strip().strip('"').strip("'")
+        if key not in os.environ:
+            os.environ[key] = value
+
+
+if not os.getenv("PYTEST_CURRENT_TEST"):
+    _load_dotenv_file(BASE_DIR.parent / ".env")
 
 
 @dataclass(frozen=True)
@@ -52,11 +72,14 @@ class Settings:
         "http://localhost:3000/auth/google/callback",
     )
 
-    # Ollama AI Engine
+    # Ollama & Gemini AI Engine
     ollama_base_url: str = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
     ollama_default_model: str = os.getenv("OLLAMA_DEFAULT_MODEL", "llama3.2")
     ollama_fallback_model: str = os.getenv("OLLAMA_FALLBACK_MODEL", "qwen2.5")
     ollama_timeout_seconds: float = float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "12.0"))
+    gemini_api_key: str = os.getenv("GEMINI_API_KEY", "")
+    gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    gemini_timeout_seconds: float = float(os.getenv("GEMINI_TIMEOUT_SECONDS", "20.0"))
 
     # Rate Limiting
     rate_limit_requests: int = int(os.getenv("RATE_LIMIT_REQUESTS", "120"))

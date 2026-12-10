@@ -169,14 +169,14 @@ export function LoginGate({ initialMode = "login" }: { initialMode?: "login" | "
       <div className="glass-card w-full max-w-md rounded-2xl p-6 sm:p-7 space-y-5 shadow-2xl">
         {/* Brand Header */}
         <div className="text-center space-y-2 border-b border-border pb-4">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-400 to-cyan-500 text-slate-950 shadow-lg shadow-emerald-500/25">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-400 to-blue-600 text-white shadow-lg shadow-sky-500/25">
             <Activity className="h-6 w-6 stroke-[2.5]" />
           </div>
           <div>
             <h1 className="text-2xl font-extrabold tracking-wider uppercase text-foreground">
               MARKETMITRA AI
             </h1>
-            <p className="text-xs font-semibold tracking-wide text-emerald-600 dark:text-emerald-400">
+            <p className="text-xs font-semibold tracking-wide text-sky-600 dark:text-sky-400">
               Indian Stock Market Intelligence
             </p>
           </div>
@@ -190,7 +190,7 @@ export function LoginGate({ initialMode = "login" }: { initialMode?: "login" | "
             className={cn(
               "rounded-lg py-2 text-xs font-semibold transition-all",
               mode === "login"
-                ? "bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950 shadow-sm"
+                ? "bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950 shadow-sm"
                 : "text-muted-foreground hover:text-foreground"
             )}
           >
@@ -202,7 +202,7 @@ export function LoginGate({ initialMode = "login" }: { initialMode?: "login" | "
             className={cn(
               "rounded-lg py-2 text-xs font-semibold transition-all",
               mode === "register"
-                ? "bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950 shadow-sm"
+                ? "bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950 shadow-sm"
                 : "text-muted-foreground hover:text-foreground"
             )}
           >
@@ -299,7 +299,7 @@ export function LoginGate({ initialMode = "login" }: { initialMode?: "login" | "
                   e.preventDefault();
                   switchMode("register");
                 }}
-                className="font-semibold text-emerald-400 hover:underline"
+                className="font-semibold text-sky-600 dark:text-sky-400 hover:underline"
               >
                 Register with Email OTP
               </Link>
@@ -404,25 +404,25 @@ export function LoginGate({ initialMode = "login" }: { initialMode?: "login" | "
         ) : regStep === "otp" ? (
           <form onSubmit={handleVerifyOtp} className="space-y-4">
             {statusMessage && (
-              <p className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2.5 text-sm font-medium text-emerald-800 dark:text-emerald-300">
+              <p className="rounded-xl border border-sky-500/35 bg-sky-500/10 px-3.5 py-2.5 text-sm font-medium text-sky-800 dark:text-sky-300">
                 {statusMessage}
               </p>
             )}
 
             {devOtpHint && (
-              <div className="rounded-2xl border-2 border-dashed border-emerald-500/45 bg-gradient-to-br from-emerald-500/10 via-cyan-500/10 to-blue-500/10 p-4 space-y-2.5">
+              <div className="rounded-2xl border-2 border-dashed border-sky-500/45 bg-gradient-to-br from-sky-500/10 via-cyan-500/10 to-blue-500/10 p-4 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                  <span className="text-xs font-bold uppercase tracking-wider text-sky-700 dark:text-sky-300">
                     Verification OTP (Dev Preview)
                   </span>
                   <button
                     type="button"
                     onClick={() => handleCopyOtp(devOtpHint, "preview")}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-background/90 px-3 py-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15 transition-colors"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-background/90 px-3 py-1.5 text-xs font-bold text-sky-700 dark:text-sky-300 hover:bg-sky-500/15 transition-colors"
                   >
                     {otpCopied ? (
                       <>
-                        <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                        <Check className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
                         Copied!
                       </>
                     ) : (
@@ -433,7 +433,7 @@ export function LoginGate({ initialMode = "login" }: { initialMode?: "login" | "
                     )}
                   </button>
                 </div>
-                <div className="rounded-xl border border-border bg-background/90 py-2.5 text-center font-mono text-3xl sm:text-4xl font-black tracking-[0.35em] text-emerald-700 dark:text-emerald-300 select-all">
+                <div className="rounded-xl border border-border bg-background/90 py-2.5 text-center font-mono text-3xl sm:text-4xl font-black tracking-[0.35em] text-sky-700 dark:text-sky-300 select-all">
                   {devOtpHint}
                 </div>
               </div>
@@ -455,7 +455,7 @@ export function LoginGate({ initialMode = "login" }: { initialMode?: "login" | "
                   >
                     {inputOtpCopied ? (
                       <>
-                        <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                        <Check className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
                         Copied
                       </>
                     ) : (
@@ -468,7 +468,7 @@ export function LoginGate({ initialMode = "login" }: { initialMode?: "login" | "
                 )}
               </div>
               <div className="relative">
-                <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+                <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-5 w-5 text-sky-600 dark:text-sky-400" />
                 <Input
                   id="reg-otp"
                   type="text"
@@ -512,7 +512,7 @@ export function LoginGate({ initialMode = "login" }: { initialMode?: "login" | "
                 type="button"
                 disabled={loading}
                 onClick={() => handleRequestOtp()}
-                className="font-semibold text-emerald-600 dark:text-emerald-400 hover:underline disabled:opacity-50"
+                className="font-semibold text-sky-600 dark:text-sky-400 hover:underline disabled:opacity-50"
               >
                 Resend OTP
               </button>
@@ -520,8 +520,8 @@ export function LoginGate({ initialMode = "login" }: { initialMode?: "login" | "
           </form>
         ) : (
           <div className="space-y-4">
-            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 space-y-2 text-center">
-              <CheckCircle2 className="h-8 w-8 text-emerald-400 mx-auto" />
+            <div className="rounded-xl border border-sky-500/30 bg-sky-500/10 p-4 space-y-2 text-center">
+              <CheckCircle2 className="h-8 w-8 text-sky-600 dark:text-sky-400 mx-auto" />
               <h2 className="text-base font-bold text-foreground">Email Verified!</h2>
               <p className="text-xs leading-relaxed text-muted-foreground">
                 {statusMessage ||

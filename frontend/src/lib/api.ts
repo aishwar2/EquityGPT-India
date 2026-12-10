@@ -4,6 +4,7 @@ import type {
   AdminUserItem,
   AdminUserListResponse,
   AdminUserUpdatePayload,
+  AIModelOption,
   AuthResponse,
   ChatResponse,
   DashboardData,
@@ -11,8 +12,13 @@ import type {
   IPOAlertSettings,
   IPOGmpChangeItem,
   IPOItem,
+  IntradayChartData,
   MarketSearchItem,
+  MarketSessionsResponse,
   MarketSyncResult,
+  MutualFundDetail,
+  MutualFundItem,
+  MutualFundSearchItem,
   NewsItem,
   PortfolioAnalysis,
   RegisterSendOtpResponse,
@@ -137,6 +143,18 @@ export const marketApi = {
       `/analysis/${encodeURIComponent(ticker.toUpperCase())}${qs ? `?${qs}` : ""}`
     );
   },
+  getStockIntraday: (
+    ticker: string,
+    exchange: "AUTO" | "NSE" | "BSE" | "MCX" = "AUTO",
+    timeframe: "1m" | "1D" = "1m"
+  ) => {
+    const params = new URLSearchParams();
+    if (exchange && exchange !== "AUTO") params.set("exchange", exchange);
+    params.set("timeframe", timeframe);
+    return apiRequest<IntradayChartData>(
+      `/analysis/${encodeURIComponent(ticker.toUpperCase())}/intraday?${params.toString()}`
+    );
+  },
 
   getPortfolio: () => apiRequest<PortfolioAnalysis>("/portfolio"),
   syncPortfolio: () =>
@@ -154,6 +172,19 @@ export const marketApi = {
   deleteHolding: (ticker: string) =>
     apiRequest<PortfolioAnalysis>(`/portfolio/holdings/${encodeURIComponent(ticker)}`, {
       method: "DELETE",
+    }),
+  sendPortfolioAlertNow: (recipient_email?: string) =>
+    apiRequest<{
+      status: string;
+      recipient_email: string;
+      delivery: string;
+      report_date_ist: string;
+      items_count: number;
+      news_count: number;
+      preview_text: string;
+    }>("/portfolio/alerts/send-now", {
+      method: "POST",
+      body: JSON.stringify(recipient_email ? { recipient_email } : {}),
     }),
 
   listIpos: (status?: string, refresh = false) => {
@@ -254,25 +285,71 @@ export const marketApi = {
     }>(`/scanner${qs ? `?${qs}` : ""}`);
   },
 
-  getNews: (source?: string, sentiment?: string, refresh = false) => {
+  getNews: (
+    source?: string,
+    sentiment?: string,
+    refresh = false,
+    options?: { q?: string; ticker?: string; todayOnly?: boolean; limit?: number }
+  ) => {
     const params = new URLSearchParams();
     if (source && source !== "All") params.set("source", source);
     if (sentiment && sentiment !== "All") params.set("sentiment", sentiment);
     if (refresh) params.set("refresh", "true");
+    if (options?.q) params.set("q", options.q);
+    if (options?.ticker) params.set("ticker", options.ticker);
+    if (options?.todayOnly !== undefined) params.set("today_only", String(options.todayOnly));
+    if (options?.limit) params.set("limit", String(options.limit));
     const qs = params.toString();
     return apiRequest<{
       date?: string;
       total: number;
       sentiment_summary: { bullish: number; bearish: number; neutral: number };
+      source_counts?: Record<string, number>;
       sources: string[];
       items: NewsItem[];
     }>(`/news${qs ? `?${qs}` : ""}`);
   },
+  syncNews: (limit = 50) =>
+    apiRequest<{
+      date?: string;
+      total: number;
+      added?: number;
+      sentiment_summary: { bullish: number; bearish: number; neutral: number };
+      source_counts?: Record<string, number>;
+      sources: string[];
+      items: NewsItem[];
+    }>(`/news/sync?limit=${limit}`, { method: "POST" }),
 
-  chatAdvisor: (message: string, model: "llama3.2" | "qwen2.5" = "llama3.2") =>
+  listMutualFunds: (category?: string, q?: string, refresh = false) => {
+    const params = new URLSearchParams();
+    if (category && category !== "All") params.set("category", category);
+    if (q) params.set("q", q);
+    if (refresh) params.set("refresh", "true");
+    const qs = params.toString();
+    return apiRequest<{
+      count: number;
+      categories: string[];
+      source: string;
+      items: MutualFundItem[];
+    }>(`/mutual-funds${qs ? `?${qs}` : ""}`);
+  },
+  searchMutualFunds: (q: string, limit = 20) =>
+    apiRequest<{ count: number; query: string; items: MutualFundSearchItem[] }>(
+      `/mutual-funds/search?q=${encodeURIComponent(q)}&limit=${limit}`
+    ),
+  getMutualFundDetail: (schemeCode: number) =>
+    apiRequest<MutualFundDetail>(`/mutual-funds/${schemeCode}`),
+
+  getMarketSessions: () => apiRequest<MarketSessionsResponse>("/market/sessions"),
+
+  chatAdvisor: (
+    message: string,
+    model: AIModelOption = "gemini",
+    history: Array<{ role: "user" | "assistant"; content: string }> = []
+  ) =>
     apiRequest<ChatResponse>("/chat", {
       method: "POST",
-      body: JSON.stringify({ message, model }),
+      body: JSON.stringify({ message, model, history }),
     }),
 
   login: (username: string, password: string) =>
@@ -330,6 +407,7 @@ export const marketApi = {
       database: string;
       cache: string;
       ollama: string;
+      gemini?: string;
     }>("/health"),
 
   syncMarket: (includeNews = true) =>

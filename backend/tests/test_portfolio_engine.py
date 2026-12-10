@@ -50,6 +50,10 @@ class TestPortfolioEngine(unittest.TestCase):
         self.assertGreater(result["total_pnl"], 0.0)
         self.assertGreater(result["diversification_score"], 0.0)
         self.assertTrue(any("concentration" in a.lower() for a in result["overexposure_alerts"]))
+        self.assertEqual(len(result["monthly_pnl"]), 12)
+        self.assertIn("day_pnl", result["holdings"][0])
+        monthly_total = sum(m["net_pnl"] for m in result["monthly_pnl"])
+        self.assertAlmostEqual(monthly_total, result["total_pnl"], delta=2.0)
 
     def test_analyze_empty_portfolio(self) -> None:
         result = analyze_portfolio([], self.stock_lookup)

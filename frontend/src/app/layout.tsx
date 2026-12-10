@@ -15,7 +15,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className="antialiased selection:bg-emerald-500/30 selection:text-emerald-950 dark:selection:text-emerald-200">
+      <body className="antialiased selection:bg-sky-500/30 selection:text-sky-950 dark:selection:text-sky-200">
         <AppShell>{children}</AppShell>
       </body>
     </html>

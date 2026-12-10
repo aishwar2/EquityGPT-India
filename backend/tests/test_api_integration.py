@@ -186,7 +186,18 @@ class TestAPIIntegration(unittest.TestCase):
         headers = self._auth_headers()
         dash = self.client.get("/api/v1/dashboard", headers=headers)
         self.assertEqual(dash.status_code, 200)
-        self.assertEqual(len(dash.json()["indices"]), 4)
+        dash_body = dash.json()
+        self.assertEqual(len(dash_body["indices"]), 4)
+        self.assertEqual(len(dash_body["top_gainers"]), 10)
+        self.assertEqual(len(dash_body["top_losers"]), 10)
+        self.assertIn("market_command_center", dash_body)
+        mcc = dash_body["market_command_center"]
+        self.assertIn(mcc["current"]["nature"], {"Bullish", "Bearish", "Neutral"})
+        self.assertIn(mcc["yesterday"]["nature"], {"Bullish", "Bearish", "Neutral"})
+        self.assertGreater(mcc["yesterday"]["nifty_prev_close"], 0)
+        self.assertGreater(mcc["yesterday"]["sensex_prev_close"], 0)
+        self.assertIn(mcc["tomorrow_outlook"]["bias"], {"Bullish", "Bearish", "Neutral"})
+        self.assertIn("ipo_overview", dash_body)
 
         stocks = self.client.get("/stocks?q=TCS", headers=headers)
         self.assertEqual(stocks.status_code, 200)
@@ -216,6 +227,17 @@ class TestAPIIntegration(unittest.TestCase):
         self.assertEqual(len(data["holdings"]), 2)
         self.assertGreater(data["current_value"], 0)
         self.assertGreater(data["diversification_score"], 0)
+        self.assertEqual(len(data["monthly_pnl"]), 12)
+        self.assertIn("news_alerts", data)
+
+        p_alert = self.client.post(
+            "/api/v1/portfolio/alerts/send-now",
+            headers=headers,
+            json={"recipient_email": "aishwar@marketmitra.ai"},
+        )
+        self.assertEqual(p_alert.status_code, 200)
+        self.assertEqual(p_alert.json()["status"], "sent")
+        self.assertIn("Portfolio Summary:", p_alert.json()["preview_text"])
 
         preview_res = self.client.post(
             "/api/v1/portfolio/analyze-csv",
@@ -315,8 +337,8 @@ class TestAPIIntegration(unittest.TestCase):
         self.assertEqual(scan.status_code, 200)
         self.assertGreater(scan.json()["count"], 0)
         advisory = scan.json()["advisory"]
-        self.assertGreaterEqual(len(advisory["buy_picks"]), 4)
-        self.assertGreaterEqual(len(advisory["sell_fast_picks"]), 1)
+        self.assertEqual(len(advisory["buy_picks"]), 20)
+        self.assertEqual(len(advisory["sell_fast_picks"]), 20)
         self.assertIn("lower_circuit", advisory["buy_picks"][0])
         self.assertIn("upper_circuit", advisory["buy_picks"][0])
 

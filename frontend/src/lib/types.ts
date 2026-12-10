@@ -1,9 +1,11 @@
+export type AIModelOption = "gemini" | "llama3.2" | "qwen2.5";
+
 export interface UserProfile {
   id: number;
   email: string;
   full_name: string;
   auth_provider: string;
-  preferred_model: "llama3.2" | "qwen2.5";
+  preferred_model: AIModelOption;
   risk_profile: "conservative" | "moderate" | "aggressive";
   is_admin?: boolean;
 }
@@ -42,7 +44,7 @@ export interface AdminUserCreatePayload {
   username: string;
   full_name: string;
   password: string;
-  preferred_model?: "llama3.2" | "qwen2.5";
+  preferred_model?: AIModelOption;
   risk_profile?: "conservative" | "moderate" | "aggressive";
   is_active?: boolean;
   is_admin?: boolean;
@@ -51,7 +53,7 @@ export interface AdminUserCreatePayload {
 export interface AdminUserUpdatePayload {
   full_name?: string;
   password?: string;
-  preferred_model?: "llama3.2" | "qwen2.5";
+  preferred_model?: AIModelOption;
   risk_profile?: "conservative" | "moderate" | "aggressive";
   is_active?: boolean;
   is_admin?: boolean;
@@ -172,17 +174,41 @@ export interface RecommendationScore {
   reasons: string[];
 }
 
+export interface StockPricePoint {
+  month: string;
+  price: number;
+  open?: number;
+  high?: number;
+  low?: number;
+  close?: number;
+  volume?: number;
+  dma_50: number;
+  dma_200: number;
+  mid_band: number;
+}
+
+export interface IntradayChartData {
+  ticker: string;
+  exchange: string;
+  timeframe: "1m" | "1D";
+  interval: string;
+  cmp: number;
+  prev_close: number;
+  day_open: number;
+  day_high: number;
+  day_low: number;
+  day_change: number;
+  day_change_pct: number;
+  points: StockPricePoint[];
+  updated_at_ist: string;
+  source: string;
+}
+
 export interface StockAnalysisData {
   stock: StockItem;
   financials: FinancialRow[];
   recommendation: RecommendationScore;
-  price_history: Array<{
-    month: string;
-    price: number;
-    dma_50: number;
-    dma_200: number;
-    mid_band: number;
-  }>;
+  price_history: StockPricePoint[];
   related_news: NewsItem[];
 }
 
@@ -202,14 +228,30 @@ export interface PortfolioHolding {
   quantity: number;
   buy_price: number;
   cmp: number;
+  prev_close?: number;
   invested_value: number;
   current_value: number;
   pnl: number;
   pnl_pct: number;
+  day_pnl?: number;
+  day_pnl_pct?: number;
   weight_pct: number;
   risk_score: number;
   ai_rating: string;
   ai_score: number;
+}
+
+export interface PortfolioMonthlyPnL {
+  month: string;
+  net_pnl: number;
+  profit: number;
+  loss: number;
+  portfolio_value: number;
+}
+
+export interface PortfolioNewsAlert extends NewsItem {
+  matched_tickers?: string[];
+  matched_scope?: string;
 }
 
 export interface PortfolioAnalysis {
@@ -225,6 +267,8 @@ export interface PortfolioAnalysis {
   diversification_score: number;
   holdings: PortfolioHolding[];
   sector_allocation: Array<{ sector: string; weight_pct: number; value: number }>;
+  monthly_pnl?: PortfolioMonthlyPnL[];
+  news_alerts?: PortfolioNewsAlert[];
   overexposure_alerts: string[];
   suggestions: string[];
 }
@@ -245,8 +289,10 @@ export interface IPOItem {
   gmp_updated_at?: string;
   gmp_pct: number;
   min_investment: number;
+  lot_price?: number;
   estimated_listing_price: number;
   estimated_listing_gain_per_lot?: number;
+  estimated_profit_per_lot?: number;
   qib_subscription: number;
   nii_subscription: number;
   retail_subscription: number;
@@ -257,6 +303,8 @@ export interface IPOItem {
   fundamentals_note: string;
   ipo_rating: "Low Risk" | "Medium Risk" | "High Risk";
   ai_verdict: string;
+  should_apply?: "Apply" | "Apply (Listing Gains)" | "Neutral / Wait" | "Avoid" | string;
+  ipo_nature?: string;
   allotment_chance?: "High" | "Medium" | "Low";
   allotment_probability_pct?: number | null;
   allotment_note?: string;
@@ -354,12 +402,65 @@ export interface MarketSyncResult {
   last_synced_at: string;
 }
 
+export interface MarketCommandCenter {
+  current: {
+    nature: "Bullish" | "Bearish" | "Neutral";
+    nifty_value: number;
+    nifty_points: number;
+    nifty_pct: number;
+    sensex_value: number;
+    sensex_points: number;
+    sensex_pct: number;
+    vix_value: number;
+    vix_change: number;
+    summary: string;
+  };
+  yesterday: {
+    nature: "Bullish" | "Bearish" | "Neutral";
+    nifty_prev_close: number;
+    nifty_points: number | null;
+    nifty_pct: number | null;
+    sensex_prev_close?: number;
+    sensex_points: number | null;
+    sensex_pct: number | null;
+    summary: string;
+  };
+  tomorrow_outlook: {
+    bias: "Bullish" | "Bearish" | "Neutral";
+    confidence: "High" | "Medium" | "Low";
+    implied_move_pct: number;
+    implied_nifty_points: number;
+    expected_nifty_low: number;
+    expected_nifty_high: number;
+    drivers: string[];
+    disclaimer: string;
+  };
+}
+
+export interface IPOOverviewStats {
+  open_count: number;
+  upcoming_count: number;
+  closed_count: number;
+  apply_count: number;
+  high_allotment_count: number;
+}
+
 export interface DashboardData {
-  indices: Array<{ name: string; value: number; change: number; change_pct: number }>;
+  indices: Array<{
+    name: string;
+    value: number;
+    change: number;
+    change_pct: number;
+    yesterday_change?: number | null;
+    yesterday_change_pct?: number | null;
+  }>;
   sync_status?: MarketSyncResult | null;
   market_breadth: { advances: number; declines: number; total_tracked: number };
+  market_command_center?: MarketCommandCenter;
+  ipo_overview?: IPOOverviewStats;
   top_ai_picks: StockItem[];
   top_gainers: StockItem[];
+  top_losers?: StockItem[];
   sector_heatmap: Array<{ sector: string; avg_change_pct: number; stock_count: number }>;
   open_ipos: IPOItem[];
   latest_news: NewsItem[];
@@ -371,4 +472,72 @@ export interface ChatResponse {
   engine: string;
   disclaimer: string;
   referenced_tickers: string[];
+}
+
+export interface MutualFundNavPoint {
+  date: string;
+  nav: number;
+}
+
+export interface MutualFundSipSample {
+  months: number;
+  monthly_amount?: number;
+  invested: number;
+  current_value: number;
+  profit: number;
+  abs_return_pct: number;
+}
+
+export interface MutualFundItem {
+  scheme_code: number;
+  scheme_name: string;
+  short_name: string;
+  fund_house: string;
+  category: string;
+  raw_category?: string;
+  scheme_type: string;
+  isin_growth?: string | null;
+  expense_ratio?: number | null;
+  latest_nav: number;
+  latest_date: string;
+  day_change_pct: number;
+  return_1m: number | null;
+  return_3m: number | null;
+  return_6m: number | null;
+  return_1y: number | null;
+  return_3y: number | null;
+  return_5y: number | null;
+  volatility_pct: number;
+  max_drawdown_pct: number;
+  risk_level: string;
+  source: string;
+}
+
+export interface MutualFundDetail extends MutualFundItem {
+  sip_3y_sample?: MutualFundSipSample;
+  nav_history: MutualFundNavPoint[];
+}
+
+export interface MutualFundSearchItem {
+  scheme_code: number;
+  scheme_name: string;
+}
+
+export interface MarketSessionInfo {
+  market: "NSE" | "BSE" | "MCX" | string;
+  full_name: string;
+  segment: string;
+  status: "OPEN" | "PRE-OPEN" | "CLOSED";
+  countdown_label: "Closes in" | "Opens in" | string;
+  remaining_seconds: number;
+  open_time_ist: string;
+  close_time_ist: string;
+  next_event_at_ist: string;
+  session_progress_pct: number;
+}
+
+export interface MarketSessionsResponse {
+  server_time_ist: string;
+  display_time_ist: string;
+  markets: MarketSessionInfo[];
 }

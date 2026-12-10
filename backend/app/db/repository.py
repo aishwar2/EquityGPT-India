@@ -870,6 +870,7 @@ class MarketRepository:
         ticker: str | None = None,
         limit: int = 30,
         published_after: str | None = None,
+        search: str | None = None,
     ) -> list[dict[str, Any]]:
         clauses: list[str] = []
         params: list[Any] = []
@@ -882,6 +883,12 @@ class MarketRepository:
         if ticker:
             clauses.append("UPPER(related_tickers) LIKE ?")
             params.append(f"%{ticker.strip().upper()}%")
+        if search and search.strip():
+            like = f"%{search.strip().lower()}%"
+            clauses.append(
+                "(LOWER(title) LIKE ? OR LOWER(raw_summary) LIKE ? OR LOWER(ai_summary) LIKE ? OR LOWER(related_tickers) LIKE ?)"
+            )
+            params.extend([like, like, like, like])
         if published_after:
             clauses.append("published_at LIKE '20__-%' AND published_at >= ?")
             params.append(published_after)
