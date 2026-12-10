@@ -239,7 +239,7 @@ export default function WatchlistPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-            <Bookmark className="h-6 w-6 text-emerald-400" />
+            <Bookmark className="h-6 w-6 text-sky-600 dark:text-sky-400" />
             Smart Watchlist (NSE · BSE · MCX)
           </h1>
           <p className="text-sm text-muted-foreground">
@@ -254,7 +254,7 @@ export default function WatchlistPage() {
           disabled={syncing || items.length === 0}
           className="w-full sm:w-auto"
         >
-          <RefreshCw className={cn("h-4 w-4 text-emerald-400", syncing && "animate-spin")} />
+          <RefreshCw className={cn("h-4 w-4 text-sky-600 dark:text-sky-400", syncing && "animate-spin")} />
           {syncing ? "Syncing Prices..." : "Sync Watchlist Prices"}
         </Button>
       </div>
@@ -349,7 +349,7 @@ export default function WatchlistPage() {
               type="button"
               disabled={adding}
               onClick={() => handleQuickAdd(q.ticker, q.exchange)}
-              className="shrink-0 rounded-lg border border-border bg-secondary/40 px-2.5 py-1 text-[11px] font-mono font-semibold hover:border-emerald-500/40 hover:text-emerald-400 transition-colors disabled:opacity-50"
+              className="shrink-0 rounded-lg border border-border bg-secondary/40 px-2.5 py-1 text-[11px] font-mono font-semibold hover:border-sky-500/40 hover:text-sky-600 dark:hover:text-sky-400 transition-colors disabled:opacity-50"
             >
               {q.label}
             </button>
@@ -357,7 +357,7 @@ export default function WatchlistPage() {
         </div>
 
         {error && <p className="text-xs text-rose-400">{error}</p>}
-        {notice && <p className="text-xs text-emerald-400">{notice}</p>}
+        {notice && <p className="text-xs text-sky-600 dark:text-sky-400">{notice}</p>}
       </Card>
 
       {/* Exchange Filter Tabs */}
@@ -370,7 +370,7 @@ export default function WatchlistPage() {
             className={cn(
               "flex-1 sm:flex-initial whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all",
               exchangeFilter === exch
-                ? "bg-emerald-500 text-slate-950"
+                ? "bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950"
                 : "text-muted-foreground hover:text-foreground"
             )}
           >
@@ -405,7 +405,7 @@ export default function WatchlistPage() {
                     <div className="flex flex-wrap items-center gap-2">
                       <Link
                         href={`/analysis?ticker=${encodeURIComponent(w.ticker)}&exchange=${encodeURIComponent(exchLabel)}`}
-                        className="text-lg font-bold hover:text-emerald-400"
+                        className="text-lg font-bold hover:text-sky-600 dark:hover:text-sky-400"
                       >
                         {w.ticker}
                       </Link>
@@ -442,7 +442,7 @@ export default function WatchlistPage() {
                   </div>
                   <div className="relative h-2 rounded-full bg-secondary">
                     <div
-                      className="h-full rounded-full bg-gradient-to-r from-amber-400 to-emerald-400"
+                      className="h-full rounded-full bg-gradient-to-r from-sky-400 to-blue-600"
                       style={{ width: `${w.range_52w_pct}%` }}
                     />
                   </div>
@@ -451,7 +451,7 @@ export default function WatchlistPage() {
                 <div className="flex items-center justify-between gap-2 pt-2 text-xs text-muted-foreground border-t border-border/60">
                   <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                     {w.target_price && (
-                      <span className="font-mono text-emerald-400 font-semibold">
+                      <span className="font-mono text-sky-600 dark:text-sky-400 font-semibold">
                         Target: {formatINR(w.target_price)}
                       </span>
                     )}
@@ -478,10 +478,10 @@ export default function WatchlistPage() {
       )}
 
       {/* End-of-Day Watchlist Performance Alerts */}
-      <Card className="border-emerald-500/25 space-y-4">
+      <Card className="border-sky-500/25 space-y-4">
         <CardHeader className="mb-0 flex-wrap gap-2">
           <div className="flex items-center gap-2">
-            <Bell className="h-4 w-4 text-emerald-400" />
+            <Bell className="h-4 w-4 text-sky-600 dark:text-sky-400" />
             <CardTitle className="text-base">
               End-of-Day Watchlist Performance Alerts
             </CardTitle>
@@ -503,7 +503,7 @@ export default function WatchlistPage() {
               type="checkbox"
               checked={alertsEnabled}
               onChange={(e) => setAlertsEnabled(e.target.checked)}
-              className="h-4 w-4 accent-emerald-500"
+              className="h-4 w-4 accent-sky-500"
             />
             Enable Daily EOD Alert
           </label>
@@ -567,8 +567,8 @@ export default function WatchlistPage() {
         </form>
 
         {alertStatusMsg && (
-          <div className="flex items-start gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-700 dark:text-emerald-300">
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400 mt-0.5" />
+          <div className="flex items-start gap-2 rounded-xl border border-sky-500/30 bg-sky-500/10 px-3.5 py-2.5 text-xs text-sky-800 dark:text-sky-300">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400 mt-0.5" />
             <span>{alertStatusMsg}</span>
           </div>
         )}

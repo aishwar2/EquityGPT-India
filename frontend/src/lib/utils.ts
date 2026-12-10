@@ -47,6 +47,17 @@ export function allotmentTone(chance?: string): string {
   return "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35";
 }
 
+export function applyTone(decision?: string): string {
+  const key = (decision || "").toLowerCase();
+  if (key.startsWith("apply")) {
+    return "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/35";
+  }
+  if (key.includes("avoid")) {
+    return "bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/35";
+  }
+  return "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35";
+}
+
 export function formatUserHandle(identifier?: string | null): string {
   const clean = (identifier || "").trim();
   if (!clean) return "";

@@ -56,23 +56,27 @@ def _enrich_scanner_row(stock: dict[str, Any]) -> dict[str, Any]:
 
 
 def build_scanner_advisory(stocks: list[dict[str, Any]]) -> dict[str, Any]:
-    """Build 4+ Buy equity recommendations (with Lower/Upper Circuit) and Sell Fast alerts."""
+    """Build up to 20 Buy equity recommendations and up to 20 Reduce/Sell alerts with circuit bands."""
     enriched = [
         _enrich_scanner_row(s)
         for s in stocks
         if str(s.get("exchange", "NSE")).upper() != "MCX"
     ]
 
-    # Top Buy Picks: prioritize BUY signals & highest composite AI score (always 4-5 picks if available)
+    # Top 20 Buy Picks: prioritize BUY signals & highest composite AI score
     buy_candidates = [s for s in enriched if s["ai_signal"] == "BUY"]
     buy_candidates.sort(key=lambda s: s["ai_score"], reverse=True)
-    if len(buy_candidates) < 4:
+    if len(buy_candidates) < 20:
         seen = {s["ticker"] for s in buy_candidates}
-        fallback = [s for s in sorted(enriched, key=lambda x: x["ai_score"], reverse=True) if s["ticker"] not in seen and s["ai_signal"] != "SELL"]
-        buy_candidates.extend(fallback[: max(0, 4 - len(buy_candidates))])
+        fallback = [
+            s
+            for s in sorted(enriched, key=lambda x: x["ai_score"], reverse=True)
+            if s["ticker"] not in seen and s["ai_signal"] != "SELL"
+        ]
+        buy_candidates.extend(fallback[: max(0, 20 - len(buy_candidates))])
 
     buy_picks = []
-    for s in buy_candidates[:5]:
+    for s in buy_candidates[:20]:
         reason_text = (s.get("reasons") or ["Strong composite AI fundamentals and technical momentum."])[0]
         buy_picks.append(
             {
@@ -115,7 +119,7 @@ def build_scanner_advisory(stocks: list[dict[str, Any]]) -> dict[str, Any]:
     sell_pool.sort(key=_sell_urgency, reverse=True)
 
     sell_fast_picks = []
-    for s in sell_pool[:4]:
+    for s in sell_pool[:20]:
         if s["ai_signal"] == "SELL":
             urgency_label = "Sell Fast"
         elif s["ai_rating"] == "Reduce" or float(s["ai_score"]) < 52:

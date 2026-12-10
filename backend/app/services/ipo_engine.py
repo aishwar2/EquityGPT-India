@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import html
+import json
 import os
 import re
 from contextlib import suppress
@@ -173,14 +174,81 @@ def parse_subscription_breakdown(
 def _norm_company_key(name: str) -> str:
     text = html.unescape(name or "").lower()
     text = re.sub(r"\([^)]*\)", " ", text)
-    text = re.sub(r"\b(limited|ltd|india|private|pvt)\b", " ", text)
+    text = text.replace("&", " ")
+    text = re.sub(r"\b(limited|ltd|india|private|pvt|and)\b", " ", text)
     text = re.sub(r"[^a-z0-9]+", " ", text)
     return " ".join(text.split())
 
 
+def _parse_ipowatch_rsc_records(html_text: str) -> list[dict[str, Any]]:
+    """Extract full structured IPO records from IPOWatch Next.js RSC payload when present."""
+    if "__next_f" not in (html_text or ""):
+        return []
+    raw_strings = re.findall(r'self\.__next_f\.push\(\[1,(".*?")\]\)</script>', html_text, re.S)
+    if not raw_strings:
+        return []
+    decoded_parts: list[str] = []
+    for raw_lit in raw_strings:
+        with suppress(Exception):
+            decoded_parts.append(json.loads(raw_lit))
+    decoded = "".join(decoded_parts)
+    if not decoded:
+        return []
+
+    records: list[dict[str, Any]] = []
+    seen_ids: set[Any] = set()
+    for match in re.finditer(r'"issueStatus"\s*:\s*"(?:Open|Upcoming|Closed|Listed)"', decoded):
+        start = decoded.rfind("{", 0, match.start())
+        end = decoded.find("}", match.end())
+        if start == -1 or end == -1:
+            continue
+        with suppress(Exception):
+            obj = json.loads(decoded[start : end + 1])
+            if not isinstance(obj, dict) or not obj.get("name"):
+                continue
+            obj_id = obj.get("id") or obj.get("slug") or obj.get("name")
+            if obj_id in seen_ids:
+                continue
+            seen_ids.add(obj_id)
+            records.append(obj)
+    return records
+
+
 def parse_ipowatch_gmp(html_text: str) -> dict[str, dict[str, Any]]:
-    """Parse IPOWatch latest IPO GMP table into normalized company key -> GMP metadata."""
+    """Parse IPOWatch latest IPO GMP RSC JSON + HTML table into normalized company key -> metadata."""
     results: dict[str, dict[str, Any]] = {}
+
+    for obj in _parse_ipowatch_rsc_records(html_text):
+        name = str(obj.get("name") or "").strip()
+        key = _norm_company_key(name)
+        if not key:
+            continue
+        lot_match = re.search(r"(\d[\d,]*)", str(obj.get("lotSize") or ""))
+        lot_size = int(lot_match.group(1).replace(",", "")) if lot_match else 0
+        size_match = re.search(r"([\d,]+(?:\.\d+)?)", str(obj.get("issueSize") or ""))
+        issue_size_cr = float(size_match.group(1).replace(",", "")) if size_match else 0.0
+        sub_text = str(obj.get("subDisplay") or "").replace("x", "").strip()
+        sub_val = _to_float(sub_text, 0.0) or _to_float(obj.get("subscription"), 0.0)
+        results[key] = {
+            "name": name,
+            "abbr": str(obj.get("abbr") or "").strip().upper(),
+            "slug": str(obj.get("slug") or "").strip(),
+            "gmp": _to_float(obj.get("gmp"), 0.0),
+            "trend": str(obj.get("gmpGL") or ""),
+            "board": re.sub(r"<[^>]+>", "", html.unescape(str(obj.get("type") or ""))).strip(),
+            "sector": re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", html.unescape(str(obj.get("sector") or "")))).strip()[:60],
+            "price_band": str(obj.get("priceBand") or "").strip(),
+            "issue_price": _to_float(obj.get("issuePrice"), 0.0),
+            "lot_size": lot_size,
+            "issue_size_cr": issue_size_cr,
+            "open_date": parse_nse_date(obj.get("openDate")),
+            "close_date": parse_nse_date(obj.get("closeDate")),
+            "listing_date": parse_nse_date(obj.get("listingDate")),
+            "status": str(obj.get("issueStatus") or "").strip().lower(),
+            "subscription": sub_val,
+            "updated": str(obj.get("closeDate") or ""),
+        }
+
     tables = re.findall(r"<table.*?</table>", html_text or "", re.S | re.I)
     if not tables:
         return results
@@ -198,11 +266,14 @@ def parse_ipowatch_gmp(html_text: str) -> dict[str, dict[str, Any]]:
         cleaned_gmp = re.sub(r"[₹,\s+]", "", cells[1])
         gmp_match = re.search(r"(-?\d+(?:\.\d+)?)", cleaned_gmp)
         gmp_val = float(gmp_match.group(1)) if gmp_match else 0.0
+        existing = results.get(key, {})
         results[key] = {
-            "gmp": gmp_val,
-            "trend": cells[2] if len(cells) > 2 else "",
-            "board": cells[6] if len(cells) > 6 else "",
-            "updated": cells[8] if len(cells) > 8 else "",
+            **existing,
+            "name": existing.get("name") or cells[0],
+            "gmp": gmp_val if existing.get("gmp") is None else existing.get("gmp", gmp_val),
+            "trend": cells[2] if len(cells) > 2 else existing.get("trend", ""),
+            "board": cells[6] if len(cells) > 6 and cells[6] else existing.get("board", ""),
+            "updated": cells[8] if len(cells) > 8 and cells[8] else existing.get("updated", ""),
         }
     return results
 
@@ -224,6 +295,77 @@ def match_gmp(company: str, gmp_map: dict[str, dict[str, Any]]) -> dict[str, Any
             best_overlap = overlap
             best_match = payload
     return best_match
+
+
+SEED_MOCK_IPO_SYMBOLS = {
+    "LGEINDIA",
+    "ZEPTO",
+    "NSDL",
+    "VIKRAMSOL",
+    "ATHER",
+    "NTPCGREEN",
+    "SWIGGY",
+}
+
+
+def _is_non_equity_issue(raw: dict[str, Any]) -> bool:
+    """Return True if an NSE issue entry is Debt / NCD / Bond rather than an Equity/SME IPO."""
+    series = str(raw.get("series") or raw.get("securityType") or "").strip().upper()
+    segment = str(raw.get("segment") or "").strip().upper()
+    symbol = str(raw.get("symbol") or "").strip().upper()
+    issue_type = str(raw.get("issueType") or "").strip().lower()
+    if series in {"DEBT", "NCD", "BOND", "GS"} or segment in {"DEBT", "NCD", "BOND"}:
+        return True
+    if "NCD" in symbol or "ncd" in issue_type or "debenture" in issue_type or "bond" in issue_type:
+        return True
+    return False
+
+
+def are_stored_ipos_relevant(
+    ipos: list[dict[str, Any]],
+    today_ist: str | None = None,
+) -> bool:
+    """Check whether stored IPO rows reflect current real-world issues rather than stale/seed data."""
+    if not ipos:
+        return False
+    today_str = today_ist or ist_today_bounds()[0]
+    with suppress(ValueError):
+        today_dt = date.fromisoformat(today_str)
+    if "today_dt" not in locals():
+        today_dt = datetime.now(UTC).astimezone(IST_TZ).date()
+
+    has_recent = False
+    for ipo in ipos:
+        sym = str(ipo.get("symbol") or "").strip().upper()
+        if sym in SEED_MOCK_IPO_SYMBOLS or "NCD" in sym:
+            return False
+        status = str(ipo.get("status") or "").strip().lower()
+        open_d = parse_nse_date(ipo.get("open_date")) or str(ipo.get("open_date") or "")
+        close_d = parse_nse_date(ipo.get("close_date")) or str(ipo.get("close_date") or "")
+        if status == "open" and close_d and close_d < today_str:
+            return False
+        if status == "upcoming" and open_d and open_d <= today_str:
+            return False
+        for d_str in (open_d, close_d):
+            with suppress(ValueError):
+                dt = date.fromisoformat(d_str)
+                if abs((today_dt - dt).days) <= 30:
+                    has_recent = True
+    return has_recent
+
+
+def _derive_symbol_from_ipowatch(meta: dict[str, Any], seen_symbols: set[str]) -> str:
+    abbr = re.sub(r"[^A-Z0-9]", "", str(meta.get("abbr") or "").upper())
+    if len(abbr) >= 3 and abbr not in seen_symbols:
+        return abbr[:16]
+    tokens = [t for t in _norm_company_key(str(meta.get("name") or "")).upper().split() if t]
+    candidate = "".join(tokens)[:12] or "IPO"
+    if candidate not in seen_symbols:
+        return candidate
+    idx = 2
+    while f"{candidate[:10]}{idx}" in seen_symbols:
+        idx += 1
+    return f"{candidate[:10]}{idx}"
 
 
 class LiveIPOSyncEngine:
@@ -257,6 +399,9 @@ class LiveIPOSyncEngine:
         gmp_map: dict[str, dict[str, Any]],
         today_ist: str,
     ) -> dict[str, Any] | None:
+        if _is_non_equity_issue(raw):
+            return None
+
         symbol = str(raw.get("symbol") or "").strip().upper()
         company = sanitize_text(
             str(raw.get("companyName") or raw.get("company") or symbol),
@@ -264,6 +409,8 @@ class LiveIPOSyncEngine:
         )
         if not symbol or not company:
             return None
+
+        gmp_meta = match_gmp(company, gmp_map)
 
         info_map: dict[str, str] = {}
         for entry in (detail.get("issueInfo") or {}).get("dataList") or []:
@@ -274,46 +421,68 @@ class LiveIPOSyncEngine:
 
         open_date = (
             parse_nse_date(raw.get("issueStartDate") or raw.get("ipoStartDate") or raw.get("orderStartDate"))
+            or str(gmp_meta.get("open_date") or "")
             or today_ist
         )
         close_date = (
             parse_nse_date(raw.get("issueEndDate") or raw.get("ipoEndDate") or raw.get("orderEndDate"))
+            or str(gmp_meta.get("close_date") or "")
             or open_date
         )
         status = compute_ipo_status(open_date, close_date, fallback=default_status, today_ist=today_ist)
-        listing_date = estimate_listing_date(close_date, raw.get("listingDate"))
+        listing_date = estimate_listing_date(
+            close_date,
+            raw.get("listingDate") or str(gmp_meta.get("listing_date") or ""),
+        )
 
         price_str = info_map.get("price range") or raw.get("issuePrice") or raw.get("priceRange") or ""
         price_min, price_max = parse_price_range(str(price_str))
+        if price_max <= 0 and gmp_meta:
+            pb = str(gmp_meta.get("price_band") or "")
+            if pb:
+                price_min, price_max = parse_price_range(pb)
+            if price_max <= 0 and float(gmp_meta.get("issue_price") or 0.0) > 0:
+                ip_val = float(gmp_meta["issue_price"])
+                price_min, price_max = ip_val, ip_val
         if price_max <= 0:
             price_min, price_max = 100.0, 100.0
 
-        lot_size = parse_bid_lot(info_map.get("bid lot") or info_map.get("minimum order quantity"), price_max)
-        issue_size_cr = parse_issue_size_cr(info_map, raw.get("issueSize") or raw.get("noOfSharesOffered"), price_max)
+        bid_lot_text = info_map.get("bid lot") or info_map.get("minimum order quantity")
+        if bid_lot_text:
+            lot_size = parse_bid_lot(bid_lot_text, price_max)
+        elif int(gmp_meta.get("lot_size") or 0) > 0:
+            lot_size = int(gmp_meta["lot_size"])
+        else:
+            lot_size = parse_bid_lot(None, price_max)
 
-        fallback_total = _to_float(raw.get("noOfTime"), 0.0)
+        issue_size_cr = parse_issue_size_cr(info_map, raw.get("issueSize") or raw.get("noOfSharesOffered"), price_max)
+        if issue_size_cr <= 0 and float(gmp_meta.get("issue_size_cr") or 0.0) > 0:
+            issue_size_cr = round(float(gmp_meta["issue_size_cr"]), 2)
+
+        fallback_total = _to_float(raw.get("noOfTime"), 0.0) or float(gmp_meta.get("subscription") or 0.0)
         qib, nii, retail, total_sub = parse_subscription_breakdown(
             detail.get("bidDetails") or [],
             fallback_total=fallback_total,
         )
 
-        gmp_meta = match_gmp(company, gmp_map)
         gmp = float(gmp_meta.get("gmp", 0.0))
 
         series = str(raw.get("series") or raw.get("securityType") or "Equity").strip()
-        board = "NSE SME" if series.upper() == "SME" else "NSE Mainboard"
+        board = "NSE SME" if series.upper() == "SME" or "sme" in str(gmp_meta.get("board") or "").lower() else "NSE Mainboard"
+        real_sector = str(gmp_meta.get("sector") or "").strip()
+        sector = real_sector if real_sector else board
         issue_type = str(raw.get("issueType") or "Book Building IPO").strip()
         lead_mgr = sanitize_text(info_map.get("book running lead managers", ""), max_length=120)
         note_parts = [f"{board} ({issue_type})"]
         if lead_mgr:
             note_parts.append(f"BRLM: {lead_mgr}")
         if gmp_meta.get("updated"):
-            note_parts.append(f"GMP updated {gmp_meta['updated']}")
+            note_parts.append(f"GMP ref {gmp_meta['updated']}")
 
         return {
             "company": company,
             "symbol": symbol,
-            "sector": board,
+            "sector": sector,
             "status": status,
             "issue_price_min": price_min,
             "issue_price_max": price_max,
@@ -364,16 +533,22 @@ class LiveIPOSyncEngine:
 
             candidates: list[tuple[dict[str, Any], str]] = []
             seen_symbols: set[str] = set()
+            seen_company_keys: set[str] = set()
             for bucket, default_status in (
-                (current_list[:10] if isinstance(current_list, list) else [], "open"),
-                (upcoming_list[:8] if isinstance(upcoming_list, list) else [], "upcoming"),
+                (current_list[:12] if isinstance(current_list, list) else [], "open"),
+                (upcoming_list[:10] if isinstance(upcoming_list, list) else [], "upcoming"),
                 (past_list[:8] if isinstance(past_list, list) else [], "closed"),
             ):
                 for item in bucket:
+                    if _is_non_equity_issue(item):
+                        continue
                     sym = str(item.get("symbol") or "").strip().upper()
                     if not sym or sym in seen_symbols:
                         continue
                     seen_symbols.add(sym)
+                    comp_key = _norm_company_key(str(item.get("companyName") or item.get("company") or sym))
+                    if comp_key:
+                        seen_company_keys.add(comp_key)
                     candidates.append((item, default_status))
 
             semaphore = asyncio.Semaphore(6)
@@ -396,6 +571,52 @@ class LiveIPOSyncEngine:
                 )
                 if rec is not None:
                     records.append(rec)
+
+            # Merge additional priced upcoming/open real-world IPOs from IPOWatch not yet in NSE list
+            for g_key, meta in gmp_map.items():
+                if not meta.get("open_date") or not meta.get("close_date"):
+                    continue
+                if float(meta.get("issue_price") or 0.0) <= 0 and not meta.get("price_band"):
+                    continue
+                if any(g_key == ck or g_key.startswith(ck) or ck.startswith(g_key) for ck in seen_company_keys):
+                    continue
+                ipow_status = compute_ipo_status(
+                    str(meta.get("open_date") or ""),
+                    str(meta.get("close_date") or ""),
+                    fallback=str(meta.get("status") or "upcoming"),
+                    today_ist=today_ist,
+                )
+                if ipow_status not in {"open", "upcoming"}:
+                    continue
+                sym = _derive_symbol_from_ipowatch(meta, seen_symbols)
+                seen_symbols.add(sym)
+                seen_company_keys.add(g_key)
+                p_min, p_max = parse_price_range(str(meta.get("price_band") or meta.get("issue_price") or ""))
+                if p_max <= 0:
+                    continue
+                board_raw = str(meta.get("board") or "Mainboard")
+                board_label = "NSE SME" if "sme" in board_raw.lower() or "emerge" in board_raw.lower() else "NSE Mainboard"
+                records.append(
+                    {
+                        "company": sanitize_text(str(meta.get("name") or sym), max_length=140),
+                        "symbol": sym,
+                        "sector": str(meta.get("sector") or board_label).strip(),
+                        "status": ipow_status,
+                        "issue_price_min": p_min,
+                        "issue_price_max": p_max,
+                        "lot_size": int(meta.get("lot_size") or 0) or parse_bid_lot(None, p_max),
+                        "issue_size_cr": round(float(meta.get("issue_size_cr") or 0.0), 2),
+                        "gmp": float(meta.get("gmp") or 0.0),
+                        "qib_subscription": 0.0,
+                        "nii_subscription": 0.0,
+                        "retail_subscription": 0.0,
+                        "total_subscription": float(meta.get("subscription") or 0.0),
+                        "open_date": str(meta["open_date"]),
+                        "close_date": str(meta["close_date"]),
+                        "listing_date": estimate_listing_date(str(meta["close_date"]), str(meta.get("listing_date") or "")),
+                        "fundamentals_note": f"{board_label} (Book Building IPO) · Source: IPOWatch Live",
+                    }
+                )
 
             if records:
                 _rows, events = self.repo.replace_live_ipos_with_events(records)
@@ -427,13 +648,15 @@ class LiveIPOSyncEngine:
         today_str = ist_today_bounds()[0]
         cache = get_cache()
         cache_key = f"ipo:daily_refreshed:{today_str}"
-        if not force and cache.get_json(cache_key) is not None:
+        stored = self.repo.list_ipos()
+        relevant = are_stored_ipos_relevant(stored, today_ist=today_str)
+        if not force and relevant and cache.get_json(cache_key) is not None:
             return []
 
         synced = await self.sync_live_ipos()
         if not synced:
             # Even offline, keep stored IPO open/upcoming/closed statuses accurate vs today's date
-            for existing in self.repo.list_ipos():
+            for existing in stored:
                 recomputed = compute_ipo_status(
                     existing.get("open_date", ""),
                     existing.get("close_date", ""),
@@ -525,8 +748,10 @@ def evaluate_ipo(ipo: dict[str, Any]) -> dict[str, Any]:
         risk_points -= 18.0
     elif gmp_pct >= 8.0:
         risk_points -= 8.0
+    elif gmp_pct < 0:
+        risk_points += 18.0
     elif gmp_pct < 4.0:
-        risk_points += 14.0
+        risk_points += 6.0 if str(ipo.get("status") or "").lower() == "upcoming" else 14.0
 
     if qib >= 15.0 or total_sub >= 15.0:
         risk_points -= 15.0
@@ -534,6 +759,9 @@ def evaluate_ipo(ipo: dict[str, Any]) -> dict[str, Any]:
         risk_points -= 5.0
     elif ipo["status"] != "upcoming" and total_sub < 2.0:
         risk_points += 15.0
+
+    if issue_size_cr >= 1000.0 and "mainboard" in note:
+        risk_points -= 4.0
 
     if any(k in note for k in ("debt-free", "profitable", "duopoly", "margins", "sovereign", "roe")):
         risk_points -= 12.0
@@ -543,12 +771,22 @@ def evaluate_ipo(ipo: dict[str, Any]) -> dict[str, Any]:
     if risk_points <= 34.0:
         ipo_rating = "Low Risk"
         ai_verdict = "Subscribe for Listing & Long-Term"
+        should_apply = "Apply"
+        ipo_nature = "Bullish / High Conviction"
     elif risk_points <= 58.0:
         ipo_rating = "Medium Risk"
         ai_verdict = "Selective / Watch QIB Demand"
+        if gmp_pct >= 10.0 and total_sub >= 3.0:
+            should_apply = "Apply (Listing Gains)"
+            ipo_nature = "Moderately Bullish"
+        else:
+            should_apply = "Neutral / Wait"
+            ipo_nature = "Balanced / Selective"
     else:
         ipo_rating = "High Risk"
         ai_verdict = "Avoid / High Valuation Volatility"
+        should_apply = "Avoid"
+        ipo_nature = "Cautious / Volatile"
 
     allotment_chance, allotment_probability_pct, allotment_note = compute_allotment_chance(
         status=str(ipo.get("status") or "upcoming").lower(),
@@ -566,10 +804,14 @@ def evaluate_ipo(ipo: dict[str, Any]) -> dict[str, Any]:
             "gmp_change": gmp_change,
             "gmp_updated_at": str(ipo.get("gmp_updated_at") or ""),
             "min_investment": min_investment,
+            "lot_price": min_investment,
             "estimated_listing_price": est_listing_price,
             "estimated_listing_gain_per_lot": est_listing_gain_per_lot,
+            "estimated_profit_per_lot": est_listing_gain_per_lot,
             "ipo_rating": ipo_rating,
             "ai_verdict": ai_verdict,
+            "should_apply": should_apply,
+            "ipo_nature": ipo_nature,
             "allotment_chance": allotment_chance,
             "allotment_probability_pct": allotment_probability_pct,
             "allotment_note": allotment_note,

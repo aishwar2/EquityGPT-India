@@ -3,7 +3,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
-import type { UserProfile } from "@/lib/types";
+import type { AIModelOption, UserProfile } from "@/lib/types";
 
 interface AppState {
   theme: "dark" | "light";
@@ -16,8 +16,8 @@ interface AppState {
   setAuth: (accessToken: string, refreshToken: string, user: UserProfile) => void;
   logout: () => void;
 
-  selectedModel: "llama3.2" | "qwen2.5";
-  setSelectedModel: (model: "llama3.2" | "qwen2.5") => void;
+  selectedModel: AIModelOption;
+  setSelectedModel: (model: AIModelOption) => void;
 
   activeTicker: string;
   setActiveTicker: (ticker: string) => void;
@@ -42,11 +42,11 @@ export const useAppStore = create<AppState>()(
           accessToken,
           refreshToken,
           user,
-          selectedModel: user.preferred_model || "llama3.2",
+          selectedModel: user.preferred_model || "gemini",
         }),
       logout: () => set({ accessToken: null, refreshToken: null, user: null }),
 
-      selectedModel: "llama3.2",
+      selectedModel: "gemini",
       setSelectedModel: (selectedModel) => set({ selectedModel }),
 
       activeTicker: "RELIANCE",

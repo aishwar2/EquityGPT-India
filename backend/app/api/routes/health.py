@@ -40,4 +40,5 @@ async def health_check() -> dict[str, str]:
         "database": db_status,
         "cache": cache_backend,
         "ollama": ollama_status,
+        "gemini": "configured" if settings.gemini_api_key else "not-configured",
     }

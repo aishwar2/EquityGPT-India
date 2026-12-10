@@ -18,6 +18,7 @@ from app.api.routes import (
     health,
     ipo,
     market,
+    mutual_funds,
     news,
     portfolio,
     recommendations,
@@ -46,11 +47,14 @@ async def _background_sync_loop(interval_seconds: int) -> None:
 
 
 async def _background_news_loop(interval_seconds: int = 1800) -> None:
-    """Ensure today's live market news and IPOs/GMP shifts refresh and trigger alerts."""
+    """Ensure today's live market indices, news, and IPOs/GMP shifts stay fresh."""
     repo = MarketRepository(get_db())
     news_engine = NewsEngine(repo)
     ipo_engine = LiveIPOSyncEngine(repo)
+    sync_service = LiveMarketSyncService(repo)
     while True:
+        with suppress(Exception):
+            await sync_service.refresh_indices()
         with suppress(Exception):
             await news_engine.ensure_todays_news(force=True)
         with suppress(Exception):
@@ -135,6 +139,7 @@ def create_app() -> FastAPI:
         recommendations,
         scanner,
         news,
+        mutual_funds,
         chat,
         market,
     ):

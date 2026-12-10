@@ -23,6 +23,7 @@ from app.services.email_service import (
 from app.services.ipo_alert_service import run_ipo_gmp_alerts
 from app.services.ipo_engine import (
     LiveIPOSyncEngine,
+    are_stored_ipos_relevant,
     compute_ipo_status,
     evaluate_ipo,
     parse_bid_lot,
@@ -45,9 +46,15 @@ class TestIpoScannerNews(unittest.TestCase):
     def test_ipo_risk_classification(self) -> None:
         evaluated = {ipo["symbol"]: evaluate_ipo(ipo) for ipo in SEED_IPOS}
         self.assertEqual(evaluated["NSDL"]["ipo_rating"], "Low Risk")
+        self.assertEqual(evaluated["NSDL"]["should_apply"], "Apply")
+        self.assertEqual(evaluated["NSDL"]["ipo_nature"], "Bullish / High Conviction")
+        self.assertEqual(evaluated["NSDL"]["lot_price"], evaluated["NSDL"]["min_investment"])
+        self.assertGreater(evaluated["NSDL"]["estimated_profit_per_lot"], 0)
         self.assertGreater(evaluated["NSDL"]["gmp_pct"], 20.0)
         self.assertEqual(evaluated["NSDL"]["allotment_chance"], "Low")
         self.assertEqual(evaluated["ATHER"]["ipo_rating"], "High Risk")
+        self.assertEqual(evaluated["ATHER"]["should_apply"], "Avoid")
+        self.assertEqual(evaluated["ATHER"]["ipo_nature"], "Cautious / Volatile")
         self.assertEqual(evaluated["ATHER"]["allotment_chance"], "Medium")
         self.assertEqual(evaluated["LGEINDIA"]["allotment_chance"], "High")
         self.assertIn(evaluated["ZEPTO"]["ipo_rating"], {"Medium Risk", "High Risk"})
@@ -86,8 +93,8 @@ class TestIpoScannerNews(unittest.TestCase):
         self.assertTrue(all("lower_circuit" in s and "upper_circuit" in s for s in under500))
 
         advisory = build_scanner_advisory(self.stocks)
-        self.assertGreaterEqual(len(advisory["buy_picks"]), 4)
-        self.assertGreaterEqual(len(advisory["sell_fast_picks"]), 1)
+        self.assertEqual(len(advisory["buy_picks"]), 20)
+        self.assertEqual(len(advisory["sell_fast_picks"]), 20)
         for pick in advisory["buy_picks"]:
             self.assertLess(pick["lower_circuit"], pick["prev_close"])
             self.assertGreater(pick["upper_circuit"], pick["prev_close"])
@@ -394,6 +401,108 @@ class TestIpoScannerNews(unittest.TestCase):
 
         smtp_raw = captured_messages[3].as_string()
         self.assertIn("SMTP Email Delivery Active", smtp_raw)
+
+    def test_ipo_rsc_payload_debt_filtering_and_relevance_check(self) -> None:
+        rsc_obj = json.dumps(
+            {
+                "id": 2042,
+                "slug": "lalbaba-engineering-ipo-details",
+                "name": "Lalbaba Engineering",
+                "abbr": "LALBABA",
+                "type": "Mainboard",
+                "issueStatus": "Upcoming",
+                "sector": "Engineering &amp; Steel",
+                "issuePrice": 422,
+                "priceBand": "₹400.00 - ₹422.00",
+                "lotSize": "35 shares",
+                "issueSize": "967.00 Cr",
+                "openDate": "10 Dec 2026",
+                "closeDate": "14 Dec 2026",
+                "listingDate": "18 Dec 2026",
+                "gmp": 50.5,
+                "gmpGL": "↑",
+                "subDisplay": "—",
+            }
+        )
+        rsc_html = f'<script>self.__next_f.push([1,{json.dumps(rsc_obj)}])</script>'
+        gmp_map = parse_ipowatch_gmp(rsc_html)
+        self.assertIn("lalbaba engineering", gmp_map)
+        self.assertEqual(gmp_map["lalbaba engineering"]["gmp"], 50.5)
+        self.assertEqual(gmp_map["lalbaba engineering"]["sector"], "Engineering & Steel")
+        self.assertEqual(gmp_map["lalbaba engineering"]["issue_size_cr"], 967.0)
+
+        # Relevance check flags seed IPOs as stale and accepts current real-world IPOs
+        self.assertFalse(are_stored_ipos_relevant(SEED_IPOS, today_ist="2026-12-09"))
+        self.assertTrue(
+            are_stored_ipos_relevant(
+                [
+                    {
+                        "symbol": "LALBABA",
+                        "status": "upcoming",
+                        "open_date": "2026-12-10",
+                        "close_date": "2026-12-14",
+                    }
+                ],
+                today_ist="2026-12-09",
+            )
+        )
+
+        # Debt/NCD issues from NSE must be filtered out while real Equity issues remain
+        def handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if "ipo-current-issue" in url:
+                return httpx.Response(
+                    200,
+                    json=[
+                        {
+                            "companyName": "Adani Enterprises Limited",
+                            "symbol": "AELNCD4",
+                            "series": "DEBT",
+                            "segment": "Debt",
+                            "issueStartDate": "09-Dec-2026",
+                            "issueEndDate": "22-Dec-2026",
+                            "issuePrice": "Rs.1000",
+                        }
+                    ],
+                )
+            if "all-upcoming-issues" in url:
+                return httpx.Response(
+                    200,
+                    json=[
+                        {
+                            "companyName": "Lalbaba Engineering Limited",
+                            "symbol": "LALBABA",
+                            "series": "Equity",
+                            "issueStartDate": "10-Dec-2026",
+                            "issueEndDate": "14-Dec-2026",
+                            "issuePrice": "Rs.400 to Rs.422",
+                            "issueType": "Fresh Issue",
+                        }
+                    ],
+                )
+            if "public-past-issues" in url:
+                return httpx.Response(200, json=[])
+            if "ipowatch.in" in url:
+                return httpx.Response(200, text=rsc_html)
+            if url.rstrip("/") == "https://www.nseindia.com":
+                return httpx.Response(200, text="ok")
+            return httpx.Response(200, json={})
+
+        db = DatabaseManager("sqlite:///:memory:")
+        seed_database(db)
+        repo = MarketRepository(db)
+
+        async def run_sync() -> list[dict]:
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                return await LiveIPOSyncEngine(repo).sync_live_ipos(client=client)
+
+        synced = asyncio.run(run_sync())
+        symbols = {r["symbol"]: r for r in synced}
+        self.assertNotIn("AELNCD4", symbols)
+        self.assertIn("LALBABA", symbols)
+        self.assertEqual(symbols["LALBABA"]["gmp"], 50.5)
+        self.assertEqual(symbols["LALBABA"]["sector"], "Engineering & Steel")
+        self.assertEqual(symbols["LALBABA"]["issue_size_cr"], 967.0)
 
 
 if __name__ == "__main__":

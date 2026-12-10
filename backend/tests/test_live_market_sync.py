@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 from app.core.cache import get_cache
 from app.db.repository import MarketRepository
-from app.db.seed import seed_database
+from app.db.seed import SEED_STOCKS, seed_database
 from app.db.session import DatabaseManager, set_db
 from app.main import create_app
 from app.services.live_market_sync import (
@@ -129,7 +129,7 @@ class TestLiveMarketSync(unittest.TestCase):
 
         summary = asyncio.run(_run())
         self.assertEqual(summary["status"], "ok")
-        self.assertEqual(summary["stocks_updated"], 26)
+        self.assertEqual(summary["stocks_updated"], len(SEED_STOCKS))
         self.assertEqual(summary["indices_updated"], 4)
         self.assertEqual(summary["news_added"], 1)
 
@@ -158,7 +158,7 @@ class TestLiveMarketSync(unittest.TestCase):
         summary = asyncio.run(_run())
         self.assertEqual(summary["status"], "offline-fallback")
         self.assertEqual(summary["stocks_updated"], 0)
-        self.assertEqual(summary["errors_count"], 26)
+        self.assertEqual(summary["errors_count"], len(SEED_STOCKS))
 
     def test_market_sync_api_endpoints(self) -> None:
         client = TestClient(create_app())

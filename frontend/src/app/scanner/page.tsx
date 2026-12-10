@@ -33,9 +33,10 @@ export default function MarketScannerPage() {
   const [items, setItems] = useState<StockItem[]>([]);
   const [loading, setLoading] = useState(true);
 
-  async function runScan(overridePreset?: string) {
+  async function runScan(overridePreset?: string, overrideSector?: string) {
     setLoading(true);
     const activePreset = overridePreset !== undefined ? overridePreset : preset;
+    const activeSector = overrideSector !== undefined ? overrideSector : sector;
     try {
       const res = await marketApi.scanStocks({
         preset: activePreset || undefined,
@@ -44,7 +45,7 @@ export default function MarketScannerPage() {
         max_debt_equity: maxDebt ? Number(maxDebt) : undefined,
         min_revenue_growth: minRevGrowth ? Number(minRevGrowth) : undefined,
         market_cap_category: mcapCategory !== "All" ? mcapCategory : undefined,
-        sector: sector !== "All" ? sector : undefined,
+        sector: activeSector !== "All" ? activeSector : undefined,
       });
       setItems(res.items);
       if (res.advisory) setAdvisory(res.advisory);
@@ -55,7 +56,14 @@ export default function MarketScannerPage() {
   }
 
   useEffect(() => {
-    runScan("");
+    const initialSector =
+      typeof window !== "undefined"
+        ? new URLSearchParams(window.location.search).get("sector") || "All"
+        : "All";
+    if (initialSector !== "All") {
+      setSector(initialSector);
+    }
+    runScan("", initialSector);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -77,7 +85,7 @@ export default function MarketScannerPage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-          <Filter className="h-6 w-6 text-emerald-400" />
+          <Filter className="h-6 w-6 text-sky-600 dark:text-sky-400" />
           Smart Quant Market Scanner
         </h1>
         <p className="text-sm text-muted-foreground">
@@ -91,17 +99,17 @@ export default function MarketScannerPage() {
           <Card className="border-emerald-500/30 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <TrendingUp className="h-4 w-4 text-emerald-400" />
+                <TrendingUp className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                 <h2 className="text-base font-bold">
-                  Top Stocks to Buy ({advisory.buy_picks.length}) · Lower &amp; Upper Circuit
+                  Top {advisory.buy_picks.length} Stocks to Buy · Lower &amp; Upper Circuit
                 </h2>
               </div>
-              <Badge tone="border-emerald-500/30 bg-emerald-500/15 text-emerald-400">
-                BUY PICKS
+              <Badge tone="border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
+                BUY PICKS ({advisory.buy_picks.length})
               </Badge>
             </div>
 
-            <div className="space-y-2.5">
+            <div className="space-y-2.5 max-h-[680px] overflow-y-auto pr-1">
               {advisory.buy_picks.map((pick) => (
                 <Link
                   key={`buy:${pick.ticker}`}
@@ -160,17 +168,17 @@ export default function MarketScannerPage() {
           <Card className="border-rose-500/30 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <TrendingDown className="h-4 w-4 text-rose-400" />
+                <TrendingDown className="h-4 w-4 text-rose-600 dark:text-rose-400" />
                 <h2 className="text-base font-bold">
-                  Stocks to Sell Fast ({advisory.sell_fast_picks.length}) · Exit Alerts
+                  Top {advisory.sell_fast_picks.length} Stocks to Reduce / Sell · Exit Alerts
                 </h2>
               </div>
-              <Badge tone="border-rose-500/30 bg-rose-500/15 text-rose-400">
-                SELL FAST
+              <Badge tone="border-rose-500/30 bg-rose-500/15 text-rose-700 dark:text-rose-400">
+                REDUCE / SELL ({advisory.sell_fast_picks.length})
               </Badge>
             </div>
 
-            <div className="space-y-2.5">
+            <div className="space-y-2.5 max-h-[680px] overflow-y-auto pr-1">
               {advisory.sell_fast_picks.map((pick) => (
                 <Link
                   key={`sell:${pick.ticker}`}
@@ -245,7 +253,7 @@ export default function MarketScannerPage() {
             className={cn(
               "shrink-0 inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-all",
               preset === p.key
-                ? "border-emerald-500/40 bg-emerald-500 text-slate-950"
+                ? "border-sky-500/40 bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950"
                 : "border-border bg-card text-muted-foreground hover:text-foreground"
             )}
           >
@@ -351,7 +359,7 @@ export default function MarketScannerPage() {
                 <Link
                   key={s.ticker}
                   href={`/analysis?ticker=${s.ticker}`}
-                  className="block rounded-xl border border-border/80 bg-background/40 p-3.5 space-y-2.5 hover:border-emerald-500/40 transition-colors"
+                  className="block rounded-xl border border-border/80 bg-background/40 p-3.5 space-y-2.5 hover:border-sky-500/40 transition-colors"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
@@ -388,7 +396,7 @@ export default function MarketScannerPage() {
                     </div>
                     <div className="text-right">
                       <span className="block font-sans text-muted-foreground">AI</span>
-                      <span className="font-bold text-emerald-400">{s.ai_score?.toFixed(1)}</span>
+                      <span className="font-bold text-sky-600 dark:text-sky-400">{s.ai_score?.toFixed(1)}</span>
                     </div>
                   </div>
                   {s.lower_circuit !== undefined && s.upper_circuit !== undefined && (
@@ -422,7 +430,7 @@ export default function MarketScannerPage() {
                 {items.map((s) => (
                   <tr key={s.ticker} className="hover:bg-secondary/35">
                     <td className="py-3">
-                      <Link href={`/analysis?ticker=${s.ticker}`} className="font-bold hover:text-emerald-400">
+                      <Link href={`/analysis?ticker=${s.ticker}`} className="font-bold hover:text-sky-600 dark:hover:text-sky-400">
                         {s.ticker}
                       </Link>
                       <p className="text-xs text-muted-foreground truncate max-w-[180px]">{s.sector}</p>
@@ -446,7 +454,7 @@ export default function MarketScannerPage() {
                     <td className="py-3 text-right font-mono text-xs">{s.pe_ratio.toFixed(1)}x</td>
                     <td className="py-3 text-right font-mono text-xs">{s.roe.toFixed(1)}%</td>
                     <td className="py-3 text-right font-mono text-xs">{s.debt_to_equity.toFixed(2)}</td>
-                    <td className="py-3 text-right font-mono font-bold text-emerald-400">
+                    <td className="py-3 text-right font-mono font-bold text-sky-600 dark:text-sky-400">
                       {s.ai_score?.toFixed(1)}
                     </td>
                     <td className="py-3 text-right">
