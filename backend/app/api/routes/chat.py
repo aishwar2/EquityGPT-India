@@ -30,6 +30,8 @@ async def chat_with_advisor(
             model=chosen_model,
             user_id=user_id,
             history=payload.history,
+            include_portfolio_context=payload.portfolio_context,
+            deep_quant=payload.deep_quant,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

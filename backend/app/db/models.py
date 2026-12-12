@@ -37,6 +37,7 @@ if SQLALCHEMY_AVAILABLE:
         google_sub: Mapped[str | None] = mapped_column(String(128), unique=True, nullable=True)
         preferred_model: Mapped[str] = mapped_column(String(64), nullable=False, default="llama3.2")
         risk_profile: Mapped[str] = mapped_column(String(32), nullable=False, default="moderate")
+        profile_image: Mapped[str | None] = mapped_column(Text, nullable=True)
         is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
         is_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
         email_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
@@ -137,6 +138,30 @@ if SQLALCHEMY_AVAILABLE:
         )
 
         portfolio: Mapped[Portfolio] = relationship(back_populates="holdings")
+
+    class PortfolioHistorySnapshot(Base):
+        __tablename__ = "portfolio_history_snapshots"
+        __table_args__ = (
+            UniqueConstraint("user_id", "snapshot_date", name="uq_portfolio_history_user_date"),
+        )
+
+        id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+        user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+        snapshot_date: Mapped[str] = mapped_column(String(10), nullable=False)
+        current_value: Mapped[float] = mapped_column(Float, nullable=False)
+        invested_amount: Mapped[float] = mapped_column(Float, nullable=False)
+        holdings_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+
+    class TrackedMutualFund(Base):
+        __tablename__ = "tracked_mutual_funds"
+        __table_args__ = (
+            UniqueConstraint("user_id", "scheme_code", name="uq_tracked_fund_user_scheme"),
+        )
+
+        id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+        user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+        scheme_code: Mapped[int] = mapped_column(Integer, nullable=False)
+        fund_json: Mapped[str] = mapped_column(Text, nullable=False)
 
     class IPO(Base):
         __tablename__ = "ipo"

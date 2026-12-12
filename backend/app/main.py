@@ -25,6 +25,7 @@ from app.api.routes import (
     scanner,
     stocks,
     watchlist,
+    zerodha,
 )
 from app.core.config import get_settings
 from app.core.middleware import CSRFMiddleware, RateLimitMiddleware, SecurityHeadersMiddleware
@@ -142,6 +143,7 @@ def create_app() -> FastAPI:
         mutual_funds,
         chat,
         market,
+        zerodha,
     ):
         api_v1.include_router(route_module.router)
         # Also expose direct paths (/stocks, /analysis, /portfolio, /ipo, /watchlist, /recommendations, /chat)

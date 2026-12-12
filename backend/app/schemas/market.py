@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -60,6 +61,10 @@ class UserPreferencesUpdate(BaseModel):
     risk_profile: Literal["conservative", "moderate", "aggressive"] | None = None
 
 
+class ProfileImageUpdate(BaseModel):
+    profile_image: str | None = Field(default=None, max_length=1_400_000)
+
+
 class UserResponse(BaseModel):
     id: int
     email: str
@@ -67,10 +72,12 @@ class UserResponse(BaseModel):
     auth_provider: str
     preferred_model: str
     risk_profile: str
+    profile_image: str | None = None
     is_admin: bool = False
 
 
 class AdminUserResponse(UserResponse):
+    profile_image: str | None = Field(default=None, exclude=True)
     is_active: bool
     email_verified: bool = True
     created_at: str
@@ -124,6 +131,40 @@ class SmtpConfigUpdateRequest(BaseModel):
 
 class SmtpTestRequest(BaseModel):
     recipient_email: str = Field(..., min_length=5, max_length=255)
+
+
+class AdminStockCreateRequest(BaseModel):
+    ticker: str = Field(..., min_length=1, max_length=24)
+    name: str = Field(..., min_length=2, max_length=180)
+    exchange: Literal["NSE", "BSE"] = "NSE"
+    sector: str = Field(..., min_length=2, max_length=80)
+    industry: str = Field(default="", max_length=120)
+    market_cap_category: Literal["Large Cap", "Mid Cap", "Small Cap"] = "Large Cap"
+    cmp: float = Field(default=0, ge=0)
+    prev_close: float = Field(default=0, ge=0)
+    day_change_pct: float = 0
+    high_52w: float = Field(default=0, ge=0)
+    low_52w: float = Field(default=0, ge=0)
+    market_cap_cr: float = Field(default=0, ge=0)
+    pe_ratio: float = Field(default=0, ge=0)
+    sector_pe: float = Field(default=24, ge=0)
+    eps: float = Field(default=0)
+    roe: float = Field(default=0)
+    roce: float = Field(default=0)
+    debt_to_equity: float = Field(default=0, ge=0)
+    promoter_holding: float = Field(default=0, ge=0)
+    fii_holding: float = Field(default=0, ge=0)
+    dii_holding: float = Field(default=0, ge=0)
+    revenue_growth_yoy: float = Field(default=0)
+    profit_growth_yoy: float = Field(default=0)
+    dividend_yield: float = Field(default=0, ge=0)
+    rsi_14: float = Field(default=55, ge=0, le=100)
+    dma_50: float = Field(default=0, ge=0)
+    dma_200: float = Field(default=0, ge=0)
+    beta: float = Field(default=1, ge=0)
+    volume_ratio: float = Field(default=1, ge=0)
+    themes: str = Field(default="", max_length=255)
+    description: str = Field(default="", max_length=5000)
 
 
 class AuthResponse(BaseModel):
@@ -215,6 +256,60 @@ class HoldingInput(BaseModel):
     buy_price: float = Field(..., gt=0)
 
 
+class PortfolioSnapshotHolding(BaseModel):
+    ticker: str = Field(..., min_length=1, max_length=24)
+    cmp: float = Field(..., gt=0)
+    current_value: float = Field(..., ge=0)
+    quantity: float = Field(..., ge=0)
+
+
+class PortfolioHistorySnapshotInput(BaseModel):
+    snapshot_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    current_value: float = Field(..., ge=0)
+    invested_amount: float = Field(..., ge=0)
+    holdings: list[PortfolioSnapshotHolding] = Field(default_factory=list, max_length=500)
+
+
+class PortfolioHistorySyncRequest(BaseModel):
+    items: list[PortfolioHistorySnapshotInput] = Field(default_factory=list, max_length=500)
+
+
+class MutualFundInvestmentRecord(BaseModel):
+    date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    amount: float = Field(..., gt=0)
+    units: float = Field(..., gt=0)
+    nav: float = Field(..., gt=0)
+
+
+class MutualFundPurchaseNavRequest(BaseModel):
+    scheme_code: int = Field(..., gt=0)
+    invested_on: date
+    amount: float = Field(..., gt=0)
+
+
+class MutualFundNavRefreshRequest(BaseModel):
+    scheme_codes: list[int] = Field(default_factory=list, max_length=100)
+
+
+class TrackedMutualFundRecord(BaseModel):
+    scheme_code: int = Field(..., gt=0)
+    scheme_name: str = Field(..., min_length=1, max_length=300)
+    category: str = Field(default="Other", max_length=100)
+    units: float = Field(..., ge=0)
+    invested_amount: float = Field(..., ge=0)
+    average_nav: float = Field(..., ge=0)
+    latest_nav: float = Field(..., ge=0)
+    latest_nav_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    investments: list[MutualFundInvestmentRecord] = Field(default_factory=list, max_length=500)
+    unattributed_invested_amount: float = Field(default=0, ge=0)
+    sip_monthly_amount: float | None = Field(default=None, gt=0)
+    sip_day: int | None = Field(default=None, ge=1, le=31)
+
+
+class TrackedMutualFundsSyncRequest(BaseModel):
+    funds: list[TrackedMutualFundRecord] = Field(default_factory=list, max_length=100)
+
+
 class PortfolioHoldingView(BaseModel):
     ticker: str
     name: str
@@ -222,6 +317,8 @@ class PortfolioHoldingView(BaseModel):
     quantity: float
     buy_price: float
     cmp: float
+    market_cap_category: str = "Unclassified"
+    beta: float = 1.0
     invested_value: float
     current_value: float
     pnl: float
@@ -328,6 +425,24 @@ class ChatRequest(BaseModel):
     message: str = Field(..., min_length=2, max_length=1000)
     model: Literal["gemini", "llama3.2", "qwen2.5"] | None = None
     history: list[dict[str, str]] = Field(default_factory=list, max_length=12)
+    portfolio_context: bool = True
+    deep_quant: bool = False
+
+
+class ChatQuantMetric(BaseModel):
+    label: str
+    value: str
+    detail: str = ""
+    tone: Literal["positive", "negative", "neutral"] = "neutral"
+
+
+class ChatQuantAnalysis(BaseModel):
+    title: str
+    summary: str
+    metrics: list[ChatQuantMetric] = Field(default_factory=list, max_length=3)
+    insights: list[str] = Field(default_factory=list, max_length=3)
+    follow_ups: list[str] = Field(default_factory=list, max_length=3)
+    quant_checks: list[str] = Field(default_factory=list, max_length=5)
 
 
 class ChatResponse(BaseModel):
@@ -336,3 +451,4 @@ class ChatResponse(BaseModel):
     engine: str
     disclaimer: str
     referenced_tickers: list[str]
+    quant_analysis: ChatQuantAnalysis

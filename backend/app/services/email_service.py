@@ -352,9 +352,42 @@ def _build_watchlist_eod_html(
     recipient_name: str,
     report_date_ist: str,
     items: list[dict[str, Any]],
+    portfolio_mover_alerts: dict[str, list[dict[str, Any]]] | None = None,
 ) -> str:
     safe_name = html.escape(recipient_name or "Investor")
     safe_date = html.escape(report_date_ist)
+    portfolio_alert_rows = []
+    if portfolio_mover_alerts is not None:
+        for direction, label, bg, fg in (
+            ("gainers", "Top 20 Gainers", "#ecfdf5", "#047857"),
+            ("losers", "Top 20 Losers", "#fff1f2", "#be123c"),
+        ):
+            for item in portfolio_mover_alerts.get(direction, []):
+                ticker = html.escape(str(item.get("ticker") or ""))
+                rank = int(item.get("market_rank") or 0)
+                change = float(item.get("day_change_pct") or 0.0)
+                portfolio_alert_rows.append(
+                    f"""<tr style="background-color:{bg};">
+                      <td style="padding:9px 10px;font-size:14px;font-weight:800;color:#0f172a;">{ticker}</td>
+                      <td style="padding:9px 10px;color:{fg};font-size:13px;font-weight:700;">{html.escape(label)} · #{rank}</td>
+                      <td align="right" style="padding:9px 10px;color:{fg};font-family:monospace;font-size:14px;font-weight:800;">{change:+.2f}%</td>
+                    </tr>"""
+                )
+        if not portfolio_alert_rows:
+            portfolio_alert_rows.append(
+                '<tr><td colspan="3" style="padding:11px;color:#64748b;font-size:13px;">No portfolio holdings ranked in today\'s top 20 gainers or losers.</td></tr>'
+            )
+    portfolio_alert_section = (
+        """<h2 style="margin:22px 0 8px;font-size:17px;font-weight:800;color:#0f172a;">Portfolio mover alerts · Today</h2>
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;margin-bottom:18px;">
+          <thead><tr style="background:#f1f5f9;color:#475569;font-size:11px;text-transform:uppercase;">
+            <th align="left" style="padding:9px 10px;">Holding</th><th align="left" style="padding:9px 10px;">Market rank</th><th align="right" style="padding:9px 10px;">1D move</th>
+          </tr></thead><tbody>"""
+        + "".join(portfolio_alert_rows)
+        + "</tbody></table>"
+        if portfolio_mover_alerts is not None
+        else ""
+    )
     if not items:
         return _wrap_email_html(
             title=f"End-of-Day Watchlist Report ({report_date_ist})",
@@ -367,6 +400,7 @@ def _build_watchlist_eod_html(
                 Hello <strong>{safe_name}</strong>, your watchlist currently has <strong>0 tracked instruments</strong> for {safe_date}.
                 Add NSE, BSE, or MCX symbols in Watchlist to receive daily colorful performance summaries.
               </p>
+              {portfolio_alert_section}
             """,
         )
 
@@ -486,6 +520,8 @@ def _build_watchlist_eod_html(
             </tr>
           </table>
 
+          {portfolio_alert_section}
+
           <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #e2e8f0;border-radius:14px;overflow:hidden;">
             <thead>
               <tr style="background-color:#0f172a;color:#ffffff;font-size:12px;text-transform:uppercase;letter-spacing:0.5px;">
@@ -511,6 +547,7 @@ def send_watchlist_eod_alert_email(
     report_date_ist: str,
     report_body: str,
     items: list[dict[str, Any]] | None = None,
+    portfolio_mover_alerts: dict[str, list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     """Send the End-of-Day Watchlist Performance digest via SMTP or local dev preview."""
     if items is not None:
@@ -518,6 +555,7 @@ def send_watchlist_eod_alert_email(
             recipient_name=recipient_name,
             report_date_ist=report_date_ist,
             items=items,
+            portfolio_mover_alerts=portfolio_mover_alerts,
         )
     else:
         safe_body = html.escape(report_body).replace("\n", "<br/>")

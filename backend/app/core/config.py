@@ -11,7 +11,7 @@ BASE_DIR = Path(__file__).resolve().parents[2]
 
 
 def _load_dotenv_file(env_path: Path) -> None:
-    """Load GEMINI_* settings from a local .env file without altering DB/Docker env defaults."""
+    """Load supported local API settings without altering DB/Docker environment defaults."""
     if not env_path.is_file():
         return
     for raw_line in env_path.read_text(encoding="utf-8").splitlines():
@@ -20,7 +20,7 @@ def _load_dotenv_file(env_path: Path) -> None:
             continue
         key, value = line.split("=", 1)
         key = key.strip()
-        if not key.startswith("GEMINI_"):
+        if not key.startswith(("GEMINI_", "ZERODHA_")):
             continue
         value = value.strip().strip('"').strip("'")
         if key not in os.environ:
@@ -80,6 +80,13 @@ class Settings:
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "")
     gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
     gemini_timeout_seconds: float = float(os.getenv("GEMINI_TIMEOUT_SECONDS", "20.0"))
+
+    # Zerodha Kite Connect (all secrets remain server-side)
+    zerodha_api_key: str = os.getenv("ZERODHA_API_KEY", "")
+    zerodha_api_secret: str = os.getenv("ZERODHA_API_SECRET", "")
+    zerodha_redirect_uri: str = os.getenv("ZERODHA_REDIRECT_URI", "")
+    zerodha_frontend_url: str = os.getenv("ZERODHA_FRONTEND_URL", "http://localhost:3000")
+    zerodha_token_encryption_key: str = os.getenv("ZERODHA_TOKEN_ENCRYPTION_KEY", "")
 
     # Rate Limiting
     rate_limit_requests: int = int(os.getenv("RATE_LIMIT_REQUESTS", "120"))

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import Image from "next/image";
 import { CheckCircle2, Cpu, Moon, RefreshCw, Settings, Shield, Sun, User } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -16,6 +17,8 @@ export default function SettingsPage() {
     theme,
     setTheme,
     user,
+    profileImage,
+    setProfileImage,
     setAuth,
     logout,
     selectedModel,
@@ -39,6 +42,57 @@ export default function SettingsPage() {
     last_sync: MarketSyncResult | null;
   } | null>(null);
   const [syncingNow, setSyncingNow] = useState(false);
+  const [profileImageMessage, setProfileImageMessage] = useState<string | null>(null);
+  const [savingProfileImage, setSavingProfileImage] = useState(false);
+
+  async function saveProfileImage(image: string | null) {
+    setSavingProfileImage(true);
+    setProfileImageMessage(null);
+    try {
+      if (user) {
+        const updated = await marketApi.updateProfileImage(image);
+        const state = useAppStore.getState();
+        if (state.accessToken && state.refreshToken) {
+          setAuth(state.accessToken, state.refreshToken, updated);
+        }
+        setProfileImage(updated.profile_image ?? null);
+        setProfileImageMessage(
+          image ? "Profile picture synced to your account across devices." : "Profile picture removed from your account."
+        );
+      } else {
+        setProfileImage(image);
+        setProfileImageMessage("Profile picture saved on this device. Sign in to sync it across devices.");
+      }
+    } catch (error) {
+      setProfileImageMessage(
+        error instanceof Error ? `Profile picture was not saved: ${error.message}` : "Profile picture was not saved."
+      );
+    } finally {
+      setSavingProfileImage(false);
+    }
+  }
+
+  function handleProfileImageChange(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.type)) {
+      setProfileImageMessage("Choose a PNG, JPEG, WebP, or GIF image.");
+      return;
+    }
+    if (file.size > 1024 * 1024) {
+      setProfileImageMessage("Choose an image that is 1 MB or smaller.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        void saveProfileImage(reader.result);
+      }
+    };
+    reader.onerror = () => setProfileImageMessage("Could not read that image.");
+    reader.readAsDataURL(file);
+  }
 
   useEffect(() => {
     marketApi
@@ -100,6 +154,55 @@ export default function SettingsPage() {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <Card className="space-y-4">
+          <CardHeader className="mb-0">
+            <CardTitle className="text-base">Profile picture</CardTitle>
+          </CardHeader>
+          <div className="flex items-center gap-4">
+            {profileImage ? (
+              <Image
+                src={profileImage}
+                alt="Your profile"
+                width={72}
+                height={72}
+                unoptimized
+                className="h-[72px] w-[72px] rounded-full object-cover"
+              />
+            ) : (
+              <div className="flex h-[72px] w-[72px] items-center justify-center rounded-full bg-sky-500/15 text-sky-600 dark:text-sky-400">
+                <User className="h-8 w-8" />
+              </div>
+            )}
+            <div className="space-y-2">
+              <label className={cn(
+                "inline-flex cursor-pointer items-center rounded-xl border border-border bg-secondary px-3 py-2 text-xs font-semibold hover:bg-secondary/80",
+                savingProfileImage && "pointer-events-none opacity-60"
+              )}>
+                {savingProfileImage ? "Saving..." : profileImage ? "Change picture" : "Upload picture"}
+                <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="sr-only" onChange={handleProfileImageChange} disabled={savingProfileImage} />
+              </label>
+              {profileImage && (
+                <button
+                  type="button"
+                  onClick={() => void saveProfileImage(null)}
+                  disabled={savingProfileImage}
+                  className="ml-2 text-xs font-medium text-muted-foreground hover:text-foreground"
+                >
+                  Remove
+                </button>
+              )}
+              <p className="text-[11px] text-muted-foreground">
+                Image up to 1 MB · {user ? "synced across your account and devices" : "saved on this device"}
+              </p>
+            </div>
+          </div>
+          {profileImageMessage && (
+            <p role="status" className="text-xs text-sky-600 dark:text-sky-400">
+              {profileImageMessage}
+            </p>
+          )}
+        </Card>
+
         {/* Theme & Appearance */}
         <Card className="space-y-4">
           <CardHeader className="mb-0">

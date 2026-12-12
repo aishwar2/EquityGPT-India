@@ -229,6 +229,7 @@ def parse_yahoo_chart(payload: dict[str, Any]) -> dict[str, Any]:
                 dt = datetime.fromtimestamp(int(ts), tz=UTC)
                 history.append(
                     {
+                        "date": dt.date().isoformat(),
                         "month": dt.strftime("%d %b"),
                         "price": round(c_p, 2),
                         "open": round(o_p, 2),
@@ -366,10 +367,16 @@ class LiveMarketSyncService:
     def _new_client() -> httpx.AsyncClient:
         return httpx.AsyncClient(timeout=8.0, headers=_YAHOO_HEADERS, follow_redirects=True)
 
-    async def _fetch_chart(self, symbol: str, client: httpx.AsyncClient) -> dict[str, Any]:
+    async def _fetch_chart(
+        self,
+        symbol: str,
+        client: httpx.AsyncClient,
+        *,
+        period: str = "1y",
+    ) -> dict[str, Any]:
         base = get_settings().yahoo_finance_base_url.rstrip("/")
         url = f"{base}/{symbol}"
-        resp = await client.get(url, params={"interval": "1d", "range": "1y"})
+        resp = await client.get(url, params={"interval": "1d", "range": period})
         if resp.status_code != 200:
             raise RuntimeError(f"Upstream HTTP {resp.status_code} for {symbol}")
         return parse_yahoo_chart(resp.json())
@@ -1085,7 +1092,7 @@ class LiveMarketSyncService:
 
         cache = get_cache()
         cache.clear_prefix("stocks:")
-        cache.delete("dashboard:overview")
+        cache.clear_prefix("dashboard:overview:")
 
         status_payload = {
             "status": "ok" if stocks_updated > 0 or indices_updated > 0 or news_added > 0 else "offline-fallback",

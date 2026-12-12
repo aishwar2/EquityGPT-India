@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import os
 import tempfile
 import unittest
@@ -40,6 +41,81 @@ class TestAPIIntegration(unittest.TestCase):
         self.assertEqual(body["database"], "ok")
         self.assertEqual(res.headers.get("X-Content-Type-Options"), "nosniff")
         self.assertEqual(res.headers.get("X-Frame-Options"), "DENY")
+
+    def test_profile_image_sync_persists_for_authenticated_account(self) -> None:
+        headers = self._auth_headers()
+        image_bytes = b"\x89PNG\r\n\x1a\n" + b"small-test-image"
+        image_data = "data:image/png;base64," + base64.b64encode(image_bytes).decode("ascii")
+
+        updated = self.client.put(
+            "/api/v1/auth/profile-image",
+            headers=headers,
+            json={"profile_image": image_data},
+        )
+        self.assertEqual(updated.status_code, 200)
+        self.assertEqual(updated.json()["profile_image"], image_data)
+
+        fetched = self.client.get("/api/v1/auth/me", headers=headers)
+        self.assertEqual(fetched.status_code, 200)
+        self.assertEqual(fetched.json()["profile_image"], image_data)
+
+        removed = self.client.put(
+            "/api/v1/auth/profile-image",
+            headers=headers,
+            json={"profile_image": None},
+        )
+        self.assertEqual(removed.status_code, 200)
+        self.assertIsNone(removed.json()["profile_image"])
+
+    def test_profile_image_rejects_mismatched_mime_type(self) -> None:
+        response = self.client.put(
+            "/api/v1/auth/profile-image",
+            headers=self._auth_headers(),
+            json={"profile_image": "data:image/png;base64," + base64.b64encode(b"not an image").decode("ascii")},
+        )
+        self.assertEqual(response.status_code, 422)
+
+    def test_admin_can_add_and_delete_tracked_stock(self) -> None:
+        headers = self._auth_headers()
+        created = self.client.post(
+            "/api/v1/admin/stocks",
+            headers=headers,
+            json={
+                "ticker": "TESTADMIN",
+                "name": "Test Admin Stock",
+                "exchange": "NSE",
+                "sector": "Technology",
+                "cmp": 125.5,
+                "prev_close": 123.0,
+            },
+        )
+        self.assertEqual(created.status_code, 200)
+        self.assertEqual(created.json()["ticker"], "TESTADMIN")
+
+        duplicate = self.client.post(
+            "/api/v1/admin/stocks",
+            headers=headers,
+            json={
+                "ticker": "TESTADMIN",
+                "name": "Duplicate Admin Stock",
+                "exchange": "NSE",
+                "sector": "Technology",
+            },
+        )
+        self.assertEqual(duplicate.status_code, 409)
+
+        deleted = self.client.delete(
+            "/api/v1/admin/stocks/TESTADMIN",
+            headers=headers,
+        )
+        self.assertEqual(deleted.status_code, 200)
+        self.assertTrue(deleted.json()["deleted"])
+
+        missing = self.client.delete(
+            "/api/v1/admin/stocks/TESTADMIN",
+            headers=headers,
+        )
+        self.assertEqual(missing.status_code, 404)
 
     def _auth_headers(self) -> dict[str, str]:
         login_res = self.client.post(
@@ -190,6 +266,8 @@ class TestAPIIntegration(unittest.TestCase):
         self.assertEqual(len(dash_body["indices"]), 4)
         self.assertEqual(len(dash_body["top_gainers"]), 10)
         self.assertEqual(len(dash_body["top_losers"]), 10)
+        self.assertEqual(len(dash_body["top_20_gainers"]), 20)
+        self.assertEqual(len(dash_body["top_20_losers"]), 20)
         self.assertIn("market_command_center", dash_body)
         mcc = dash_body["market_command_center"]
         self.assertIn(mcc["current"]["nature"], {"Bullish", "Bearish", "Neutral"})
@@ -209,7 +287,8 @@ class TestAPIIntegration(unittest.TestCase):
         self.assertEqual(payload["stock"]["ticker"], "INFY")
         self.assertGreaterEqual(payload["recommendation"]["final_score"], 0.0)
         self.assertEqual(len(payload["financials"]), 4)
-        self.assertEqual(len(payload["price_history"]), 12)
+        self.assertGreaterEqual(len(payload["price_history"]), 12)
+        self.assertTrue(all(point["price"] > 0 for point in payload["price_history"]))
 
         missing = self.client.get("/api/v1/analysis/NONEXISTENT99", headers=headers)
         self.assertEqual(missing.status_code, 404)

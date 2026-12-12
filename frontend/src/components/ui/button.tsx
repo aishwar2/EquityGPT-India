@@ -10,7 +10,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   ({ className, variant = "default", size = "md", ...props }, ref) => {
     const variants: Record<string, string> = {
       default:
-        "bg-sky-600 text-white font-semibold hover:bg-sky-500 shadow-lg shadow-sky-500/20 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400",
+        "bg-gradient-to-br from-[#0284C7] to-[#2563EB] text-white font-semibold hover:brightness-105 shadow-lg shadow-sky-500/20",
       secondary:
         "bg-secondary text-secondary-foreground hover:bg-secondary/80 border border-border",
       outline:

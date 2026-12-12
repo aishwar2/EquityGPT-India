@@ -7,6 +7,7 @@ export interface UserProfile {
   auth_provider: string;
   preferred_model: AIModelOption;
   risk_profile: "conservative" | "moderate" | "aggressive";
+  profile_image?: string | null;
   is_admin?: boolean;
 }
 
@@ -77,6 +78,18 @@ export interface SmtpConfigUpdatePayload {
   smtp_password?: string;
   smtp_from: string;
   smtp_use_tls: boolean;
+}
+
+export interface AdminStockCreatePayload {
+  ticker: string;
+  name: string;
+  exchange: "NSE" | "BSE";
+  sector: string;
+  industry?: string;
+  cmp?: number;
+  prev_close?: number;
+  market_cap_category?: "Large Cap" | "Mid Cap" | "Small Cap";
+  description?: string;
 }
 
 export interface AuthResponse {
@@ -175,6 +188,7 @@ export interface RecommendationScore {
 }
 
 export interface StockPricePoint {
+  date?: string;
   month: string;
   price: number;
   open?: number;
@@ -225,10 +239,13 @@ export interface PortfolioHolding {
   ticker: string;
   name: string;
   sector: string;
+  broker?: string;
   quantity: number;
   buy_price: number;
   cmp: number;
   prev_close?: number;
+  market_cap_category?: string;
+  beta?: number;
   invested_value: number;
   current_value: number;
   pnl: number;
@@ -461,9 +478,40 @@ export interface DashboardData {
   top_ai_picks: StockItem[];
   top_gainers: StockItem[];
   top_losers?: StockItem[];
+  top_20_gainers: StockItem[];
+  top_20_losers: StockItem[];
   sector_heatmap: Array<{ sector: string; avg_change_pct: number; stock_count: number }>;
   open_ipos: IPOItem[];
   latest_news: NewsItem[];
+}
+
+export interface TenDayMarketPerformance {
+  period_sessions: number;
+  universe_count: number;
+  coverage_count: number;
+  unavailable_count: number;
+  failed_count: number;
+  data_status: "available" | "unavailable";
+  top_gainer: {
+    ticker: string;
+    name: string;
+    exchange: string;
+    start_date: string;
+    end_date: string;
+    start_price: number;
+    current_price: number;
+    change_pct: number;
+  } | null;
+  top_loser: {
+    ticker: string;
+    name: string;
+    exchange: string;
+    start_date: string;
+    end_date: string;
+    start_price: number;
+    current_price: number;
+    change_pct: number;
+  } | null;
 }
 
 export interface ChatResponse {
@@ -472,6 +520,23 @@ export interface ChatResponse {
   engine: string;
   disclaimer: string;
   referenced_tickers: string[];
+  quant_analysis: ChatQuantAnalysis;
+}
+
+export interface ChatQuantMetric {
+  label: string;
+  value: string;
+  detail: string;
+  tone: "positive" | "negative" | "neutral";
+}
+
+export interface ChatQuantAnalysis {
+  title: string;
+  summary: string;
+  metrics: ChatQuantMetric[];
+  insights: string[];
+  follow_ups: string[];
+  quant_checks: string[];
 }
 
 export interface MutualFundNavPoint {
@@ -500,6 +565,8 @@ export interface MutualFundItem {
   expense_ratio?: number | null;
   latest_nav: number;
   latest_date: string;
+  latest_nav_date?: string;
+  nav_fetched_at_ist?: string;
   day_change_pct: number;
   return_1m: number | null;
   return_3m: number | null;
@@ -540,4 +607,67 @@ export interface MarketSessionsResponse {
   server_time_ist: string;
   display_time_ist: string;
   markets: MarketSessionInfo[];
+}
+
+export interface ZerodhaConnectionStatus {
+  configured: boolean;
+  connected: boolean;
+  profile: {
+    user_id: string;
+    user_name: string;
+    connected_at: string;
+  } | null;
+}
+
+export interface ZerodhaAccountData {
+  profile: { user_id: string; user_name: string; broker: string };
+  margins: {
+    net?: number;
+    available?: Record<string, number>;
+    utilised?: Record<string, number>;
+  };
+  holdings: Array<{
+    tradingsymbol: string;
+    exchange: string;
+    quantity: number;
+    average_price: number;
+    last_price: number;
+    pnl: number;
+    day_change_percentage?: number;
+  }>;
+  positions: {
+    net: Array<Record<string, unknown>>;
+    day: Array<Record<string, unknown>>;
+  };
+  orders: Array<{
+    order_id: string;
+    tradingsymbol: string;
+    exchange: string;
+    transaction_type: "BUY" | "SELL";
+    order_type: string;
+    quantity: number;
+    filled_quantity: number;
+    price: number;
+    average_price: number;
+    status: string;
+    order_timestamp: string;
+  }>;
+}
+
+export interface ZerodhaQuote {
+  exchange: string;
+  symbol: string;
+  last_price: number;
+  timestamp: string | null;
+  depth: {
+    buy: Array<{ price: number; quantity: number; orders: number }>;
+    sell: Array<{ price: number; quantity: number; orders: number }>;
+  };
+}
+
+export interface ZerodhaOrderResult {
+  order_id: string;
+  status: "submitted";
+  message: string;
+  reference_ltp: number;
 }

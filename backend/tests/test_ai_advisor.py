@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from app.db.repository import MarketRepository
 from app.db.seed import seed_database
 from app.db.session import DatabaseManager
+from app.schemas.market import ChatResponse
 from app.services.ai_advisor import AIAdvisorService, EDUCATIONAL_DISCLAIMER
 
 
@@ -21,8 +22,27 @@ class TestAIAdvisor(unittest.TestCase):
         cls.repo = MarketRepository(cls.db)
         cls.advisor = AIAdvisorService(cls.repo)
 
-    def _ask(self, msg: str, model: str = "llama3.2", user_id: int | None = None) -> dict:
-        return asyncio.run(self.advisor.ask(msg, model=model, user_id=user_id))
+    def _ask(
+        self,
+        msg: str,
+        model: str = "llama3.2",
+        user_id: int | None = None,
+        include_portfolio_context: bool = True,
+        deep_quant: bool = False,
+    ) -> dict:
+        with (
+            patch.object(self.advisor, "_try_ollama", new=AsyncMock(return_value=(None, "grounded-quant-rag"))),
+            patch.object(self.advisor, "_try_gemini", new=AsyncMock(return_value=(None, "grounded-quant-rag"))),
+        ):
+            return asyncio.run(
+                self.advisor.ask(
+                    msg,
+                    model=model,
+                    user_id=user_id,
+                    include_portfolio_context=include_portfolio_context,
+                    deep_quant=deep_quant,
+                )
+            )
 
     def test_single_stock_tata_motors_query(self) -> None:
         res = self._ask("Should I buy Tata Motors?")
@@ -49,6 +69,22 @@ class TestAIAdvisor(unittest.TestCase):
         self.assertTrue(
             any(t in nuclear["referenced_tickers"] for t in ("NTPC", "BHEL", "MTARTECH", "LT", "TATAPOWER"))
         )
+
+    def test_expanded_stock_screens_stay_grounded_in_available_data(self) -> None:
+        penny = self._ask("Show penny stocks under ₹50", model="qwen2.5")
+        self.assertIn("penny", penny["reply"].lower())
+        self.assertIn("market-cap", penny["reply"].lower())
+        self.assertIn("surveillance", penny["reply"].lower())
+
+        ai = self._ask("Find AI stocks", model="qwen2.5")
+        self.assertTrue(any(t in ai["referenced_tickers"] for t in ("TCS", "INFY")))
+
+        textile = self._ask("Find Indian textile stocks", model="qwen2.5")
+        self.assertEqual(textile["referenced_tickers"], [])
+        self.assertIn("could not find a matching stock", textile["reply"])
+
+        movers = self._ask("Show recent market advantage stocks", model="qwen2.5")
+        self.assertTrue(movers["referenced_tickers"])
 
     def test_compare_tcs_vs_infosys(self) -> None:
         res = self._ask("Compare TCS vs Infosys")
@@ -118,6 +154,41 @@ class TestAIAdvisor(unittest.TestCase):
         self.assertIn("Institutional View on TCS", gem_res["reply"])
         self.assertIn("TCS", gem_res["referenced_tickers"])
         self.assertIn(EDUCATIONAL_DISCLAIMER, gem_res["reply"])
+
+    def test_structured_quant_response_and_portfolio_context_toggle(self) -> None:
+        user = self.repo.get_user_by_email("aishwar")
+        user_id = user["id"] if user else None
+        grounded = self._ask(
+            "Review my portfolio risk and concentration",
+            user_id=user_id,
+            deep_quant=True,
+        )
+        quant = grounded["quant_analysis"]
+        response_model = ChatResponse(**grounded)
+        self.assertEqual(len(response_model.quant_analysis.metrics), 3)
+        self.assertEqual(len(quant["metrics"]), 3)
+        self.assertEqual(len(quant["insights"]), 3)
+        self.assertTrue(quant["quant_checks"])
+
+        enabled_context = self.advisor._build_grounded_context(
+            "Review my portfolio risk and concentration",
+            user_id=user_id,
+            include_portfolio_context=True,
+        )
+        enabled_prompt = self.advisor._build_system_prompt(enabled_context)
+        self.assertIn("USER PORTFOLIO (LIVE SNAPSHOT)", enabled_prompt)
+        self.assertIn('"holdings"', enabled_prompt)
+
+        private = self._ask(
+            "Review my portfolio risk and concentration",
+            user_id=user_id,
+            include_portfolio_context=False,
+            deep_quant=True,
+        )
+        self.assertEqual(len(private["quant_analysis"]["metrics"]), 3)
+        self.assertTrue(
+            any("context is off" in check.lower() for check in private["quant_analysis"]["quant_checks"])
+        )
 
 
 if __name__ == "__main__":

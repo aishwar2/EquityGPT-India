@@ -5,8 +5,9 @@ from __future__ import annotations
 import asyncio
 import tempfile
 import unittest
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import httpx
 from fastapi.testclient import TestClient
@@ -121,6 +122,57 @@ class TestMutualFundsAndMarketSessions(unittest.TestCase):
         self.assertEqual(len(search), 1)
         self.assertEqual(search[0]["scheme_code"], 122639)
 
+    def test_nav_history_is_full_cached_and_resolves_to_next_available_business_day(self) -> None:
+        get_cache().clear_prefix("mf:")
+        today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+        previous_day = today - timedelta(days=1)
+        next_day = today
+        older_day = today - timedelta(days=4)
+        sample_payload = {
+            "meta": {
+                "fund_house": "PPFAS Mutual Fund",
+                "scheme_type": "Open Ended Schemes",
+                "scheme_category": "Equity Scheme - Flexi Cap Fund",
+                "scheme_code": 122639,
+                "scheme_name": "Parag Parikh Flexi Cap Fund - Direct Plan - Growth",
+            },
+            "data": [
+                {"date": next_day.strftime("%d-%m-%Y"), "nav": "103.0000"},
+                {"date": previous_day.strftime("%d-%m-%Y"), "nav": "102.0000"},
+                {"date": older_day.strftime("%d-%m-%Y"), "nav": "100.0000"},
+            ],
+        }
+        requests = 0
+
+        def handler(_: httpx.Request) -> httpx.Response:
+            nonlocal requests
+            requests += 1
+            return httpx.Response(200, json=sample_payload)
+
+        async def run_test() -> tuple[dict, dict, dict]:
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                engine = MutualFundsEngine()
+                detail = await engine.fetch_scheme_detail(122639, client=client)
+                cached_detail = await engine.fetch_scheme_detail(122639, client=client)
+                purchase = await engine.resolve_purchase_nav(
+                    122639,
+                    today - timedelta(days=2),
+                    2500,
+                    client=client,
+                )
+                return detail, cached_detail, purchase
+
+        detail, cached_detail, purchase = asyncio.run(run_test())
+        self.assertEqual(requests, 1)
+        self.assertEqual(
+            [point["date"] for point in detail["nav_history"]],
+            [older_day.isoformat(), previous_day.isoformat(), next_day.isoformat()],
+        )
+        self.assertEqual(detail["nav_history"], cached_detail["nav_history"])
+        self.assertEqual(purchase["resolved_nav_date"], previous_day.isoformat())
+        self.assertEqual(purchase["purchase_nav"], 102.0)
+        self.assertEqual(purchase["units"], round(2500 / 102.0, 4))
+
     def test_market_sessions_countdown_all_3_markets(self) -> None:
         # Wed Dec 9 2026 12:30:00 IST = 07:00:00 UTC -> all 3 markets OPEN
         open_utc = datetime(2026, 12, 9, 7, 0, 0, tzinfo=UTC)
@@ -155,6 +207,21 @@ class TestMutualFundsAndMarketSessions(unittest.TestCase):
         mf_detail = self.client.get("/api/v1/mutual-funds/122639", headers=headers)
         self.assertEqual(mf_detail.status_code, 200)
         self.assertEqual(mf_detail.json()["scheme_code"], 122639)
+
+        purchase_nav = self.client.post(
+            "/api/v1/mutual-funds/purchase-nav",
+            headers=headers,
+            json={
+                "scheme_code": 122639,
+                "invested_on": (date.today() - timedelta(days=2)).isoformat(),
+                "amount": 1000,
+            },
+        )
+        self.assertEqual(purchase_nav.status_code, 200)
+        self.assertEqual(
+            purchase_nav.json()["units"],
+            round(1000 / purchase_nav.json()["purchase_nav"], 4),
+        )
 
         mf_search = self.client.get("/api/v1/mutual-funds/search?q=Parag", headers=headers)
         self.assertEqual(mf_search.status_code, 200)

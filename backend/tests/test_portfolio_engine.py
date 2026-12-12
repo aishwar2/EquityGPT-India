@@ -52,6 +52,8 @@ class TestPortfolioEngine(unittest.TestCase):
         self.assertTrue(any("concentration" in a.lower() for a in result["overexposure_alerts"]))
         self.assertEqual(len(result["monthly_pnl"]), 12)
         self.assertIn("day_pnl", result["holdings"][0])
+        self.assertEqual(result["holdings"][0]["market_cap_category"], "Large Cap")
+        self.assertEqual(result["holdings"][0]["beta"], self.stock_lookup["RELIANCE"]["beta"])
         monthly_total = sum(m["net_pnl"] for m in result["monthly_pnl"])
         self.assertAlmostEqual(monthly_total, result["total_pnl"], delta=2.0)
 
@@ -60,6 +62,28 @@ class TestPortfolioEngine(unittest.TestCase):
         self.assertEqual(result["current_value"], 0.0)
         self.assertEqual(result["holdings"], [])
         self.assertTrue(len(result["suggestions"]) >= 1)
+
+    def test_generic_sector_metadata_uses_known_ticker_sector_fallbacks(self) -> None:
+        holdings = [
+            {"ticker": "OPTIEMUS", "quantity": 10, "buy_price": 100.0},
+            {"ticker": "SUNFLAG", "quantity": 10, "buy_price": 100.0},
+        ]
+        lookup = {
+            ticker: {
+                "ticker": ticker,
+                "name": ticker,
+                "sector": "Indian Equities",
+                "cmp": 110.0,
+                "prev_close": 105.0,
+            }
+            for ticker in ("OPTIEMUS", "SUNFLAG")
+        }
+
+        result = analyze_portfolio(holdings, lookup)
+
+        sectors = {item["sector"] for item in result["holdings"]}
+        self.assertEqual(sectors, {"Telecom & Electronics", "Metals & Mining"})
+        self.assertEqual(len(result["sector_allocation"]), 2)
 
 
 if __name__ == "__main__":

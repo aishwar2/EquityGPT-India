@@ -7,6 +7,7 @@ import {
   EyeOff,
   KeyRound,
   Mail,
+  Plus,
   Search,
   Send,
   Server,
@@ -25,8 +26,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { marketApi } from "@/lib/api";
-import type { AdminUserItem, AIModelOption } from "@/lib/types";
-import { formatUserHandle } from "@/lib/utils";
+import type { AdminUserItem, AIModelOption, PortfolioAnalysis, StockItem } from "@/lib/types";
+import { formatINR, formatUserHandle } from "@/lib/utils";
 import { useAppStore } from "@/store/useAppStore";
 
 export default function AdminUsersPage() {
@@ -37,6 +38,23 @@ export default function AdminUsersPage() {
 
   const [users, setUsers] = useState<AdminUserItem[]>([]);
   const [stats, setStats] = useState({ total: 0, active_count: 0, admin_count: 0 });
+  const [stocks, setStocks] = useState<StockItem[]>([]);
+  const [portfolio, setPortfolio] = useState<PortfolioAnalysis | null>(null);
+  const [stockSearch, setStockSearch] = useState("");
+  const [showStockForm, setShowStockForm] = useState(false);
+  const [newStockTicker, setNewStockTicker] = useState("");
+  const [newStockName, setNewStockName] = useState("");
+  const [newStockExchange, setNewStockExchange] = useState<"NSE" | "BSE">("NSE");
+  const [newStockSector, setNewStockSector] = useState("");
+  const [newStockCmp, setNewStockCmp] = useState("");
+  const [creatingStock, setCreatingStock] = useState(false);
+  const [stockBusyTicker, setStockBusyTicker] = useState<string | null>(null);
+  const [showHoldingForm, setShowHoldingForm] = useState(false);
+  const [holdingTicker, setHoldingTicker] = useState("");
+  const [holdingQuantity, setHoldingQuantity] = useState("");
+  const [holdingBuyPrice, setHoldingBuyPrice] = useState("");
+  const [addingHolding, setAddingHolding] = useState(false);
+  const [holdingBusyTicker, setHoldingBusyTicker] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<number | null>(null);
@@ -83,11 +101,15 @@ export default function AdminUsersPage() {
     }
     setLoading(true);
     try {
-      const [usersRes, smtpRes] = await Promise.all([
+      const [usersRes, smtpRes, stocksRes, portfolioRes] = await Promise.all([
         marketApi.listAdminUsers(),
         marketApi.getSmtpConfig(),
+        marketApi.listAdminStocks(),
+        marketApi.getPortfolio(),
       ]);
       setUsers(usersRes.items);
+      setStocks(stocksRes.items);
+      setPortfolio(portfolioRes);
       setStats({
         total: usersRes.total,
         active_count: usersRes.active_count,
@@ -126,6 +148,17 @@ export default function AdminUsersPage() {
         u.full_name.toLowerCase().includes(q)
     );
   }, [users, search]);
+
+  const filteredStocks = useMemo(() => {
+    const q = stockSearch.trim().toLowerCase();
+    if (!q) return stocks;
+    return stocks.filter(
+      (stock) =>
+        stock.ticker.toLowerCase().includes(q) ||
+        stock.name.toLowerCase().includes(q) ||
+        stock.sector.toLowerCase().includes(q)
+    );
+  }, [stocks, stockSearch]);
 
   async function handleCreateUser(e: React.FormEvent) {
     e.preventDefault();
@@ -199,6 +232,95 @@ export default function AdminUsersPage() {
     setEditPassword("");
     setEditModel(target.preferred_model);
     setEditRisk(target.risk_profile);
+  }
+
+  async function handleCreateStock(e: React.FormEvent) {
+    e.preventDefault();
+    setCreatingStock(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const cmp = Number(newStockCmp) || 0;
+      const created = await marketApi.createAdminStock({
+        ticker: newStockTicker.trim().toUpperCase(),
+        name: newStockName.trim(),
+        exchange: newStockExchange,
+        sector: newStockSector.trim(),
+        cmp,
+        prev_close: cmp,
+      });
+      setNotice(`Added stock '${created.ticker}' to the tracked universe.`);
+      setNewStockTicker("");
+      setNewStockName("");
+      setNewStockSector("");
+      setNewStockCmp("");
+      setShowStockForm(false);
+      await loadAdminData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to add stock");
+    } finally {
+      setCreatingStock(false);
+    }
+  }
+
+  async function handleDeleteStock(target: StockItem) {
+    if (!window.confirm(`Delete stock '${target.ticker}' from the tracked universe?`)) return;
+    setStockBusyTicker(target.ticker);
+    setError(null);
+    setNotice(null);
+    try {
+      await marketApi.deleteAdminStock(target.ticker);
+      setNotice(`Deleted stock '${target.ticker}'.`);
+      await loadAdminData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete stock");
+    } finally {
+      setStockBusyTicker(null);
+    }
+  }
+
+  async function handleAddPortfolioHolding(e: React.FormEvent) {
+    e.preventDefault();
+    const quantity = Number(holdingQuantity);
+    const buyPrice = Number(holdingBuyPrice);
+    if (!Number.isFinite(quantity) || quantity <= 0 || !Number.isFinite(buyPrice) || buyPrice <= 0) {
+      setError("Enter a quantity and buy price greater than zero.");
+      return;
+    }
+
+    setAddingHolding(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const ticker = holdingTicker.trim().toUpperCase();
+      const updated = await marketApi.addHolding(ticker, quantity, buyPrice);
+      setPortfolio(updated);
+      setNotice(`Added ${quantity} ${ticker} to your portfolio at ${formatINR(buyPrice, 2)} per share.`);
+      setHoldingTicker("");
+      setHoldingQuantity("");
+      setHoldingBuyPrice("");
+      setShowHoldingForm(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to add portfolio holding");
+    } finally {
+      setAddingHolding(false);
+    }
+  }
+
+  async function handleDeletePortfolioHolding(ticker: string) {
+    if (!window.confirm(`Remove ${ticker} from your portfolio?`)) return;
+    setHoldingBusyTicker(ticker);
+    setError(null);
+    setNotice(null);
+    try {
+      const updated = await marketApi.deleteHolding(ticker);
+      setPortfolio(updated);
+      setNotice(`Removed ${ticker} from your portfolio.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to remove portfolio holding");
+    } finally {
+      setHoldingBusyTicker(null);
+    }
   }
 
   async function handleSaveEdit(e: React.FormEvent) {
@@ -346,6 +468,177 @@ export default function AdminUsersPage() {
           <span>{notice}</span>
         </div>
       )}
+
+      {/* Tracked Stock Management */}
+      <Card className="space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <CardTitle className="text-base">Tracked Stocks ({stocks.length})</CardTitle>
+          <Button type="button" size="sm" onClick={() => setShowStockForm((prev) => !prev)}>
+            <Plus className="h-4 w-4" />
+            {showStockForm ? "Close Form" : "Add Stock"}
+          </Button>
+        </div>
+
+        {showStockForm && (
+          <form onSubmit={handleCreateStock} className="grid grid-cols-1 sm:grid-cols-5 gap-3 rounded-xl border border-border/70 p-3">
+            <div>
+              <label className="text-[11px] font-medium text-muted-foreground">Ticker</label>
+              <Input placeholder="RELIANCE" value={newStockTicker} onChange={(e) => setNewStockTicker(e.target.value)} required />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="text-[11px] font-medium text-muted-foreground">Company Name</label>
+              <Input placeholder="Reliance Industries" value={newStockName} onChange={(e) => setNewStockName(e.target.value)} required />
+            </div>
+            <div>
+              <label className="text-[11px] font-medium text-muted-foreground">Exchange</label>
+              <select value={newStockExchange} onChange={(e) => setNewStockExchange(e.target.value as "NSE" | "BSE")} className="h-11 sm:h-10 w-full rounded-xl border border-border bg-background/70 px-3 text-sm">
+                <option value="NSE">NSE</option>
+                <option value="BSE">BSE</option>
+              </select>
+            </div>
+            <div>
+              <label className="text-[11px] font-medium text-muted-foreground">Sector</label>
+              <Input placeholder="Energy" value={newStockSector} onChange={(e) => setNewStockSector(e.target.value)} required />
+            </div>
+            <div>
+              <label className="text-[11px] font-medium text-muted-foreground">CMP</label>
+              <Input type="number" min="0" step="0.01" placeholder="0" value={newStockCmp} onChange={(e) => setNewStockCmp(e.target.value)} />
+            </div>
+            <div className="sm:col-span-4 flex justify-end gap-2">
+              <Button type="button" variant="ghost" size="sm" onClick={() => setShowStockForm(false)}>Cancel</Button>
+              <Button type="submit" size="sm" disabled={creatingStock}>{creatingStock ? "Adding..." : "Add Stock"}</Button>
+            </div>
+          </form>
+        )}
+
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+          <Input placeholder="Filter tracked stocks..." className="pl-9" value={stockSearch} onChange={(e) => setStockSearch(e.target.value)} />
+        </div>
+
+        {loading ? (
+          <div className="h-32 rounded-xl bg-secondary/40 animate-pulse" />
+        ) : filteredStocks.length === 0 ? (
+          <p className="text-sm text-muted-foreground py-4 text-center">No tracked stocks found.</p>
+        ) : (
+          <div className="max-h-72 overflow-auto divide-y divide-border/60">
+            {filteredStocks.map((stock) => (
+              <div key={stock.id} className="flex items-center justify-between gap-3 py-2.5">
+                <div className="min-w-0">
+                  <p className="font-semibold text-sm truncate">{stock.name}</p>
+                  <p className="text-xs text-muted-foreground font-mono">{stock.ticker} · {stock.exchange} · {stock.sector}</p>
+                </div>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={stockBusyTicker === stock.ticker}
+                  onClick={() => handleDeleteStock(stock)}
+                  aria-label={`Delete ${stock.ticker}`}
+                >
+                  <Trash2 className="h-3.5 w-3.5 text-rose-400" />
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      {/* Primary Admin Portfolio Holdings */}
+      <Card className="space-y-4 border-sky-500/25">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <CardTitle className="text-base">My Portfolio Holdings ({portfolio?.holdings.length ?? 0})</CardTitle>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Add shares with quantity and buy price, or remove a holding from your portfolio.
+            </p>
+          </div>
+          <Button type="button" size="sm" onClick={() => setShowHoldingForm((previous) => !previous)}>
+            <Plus className="h-4 w-4" />
+            {showHoldingForm ? "Close Form" : "Add Holding"}
+          </Button>
+        </div>
+
+        {showHoldingForm && (
+          <form
+            onSubmit={handleAddPortfolioHolding}
+            className="grid grid-cols-1 gap-3 rounded-xl border border-border/70 p-3 sm:grid-cols-4"
+          >
+            <div>
+              <label className="text-[11px] font-medium text-muted-foreground">Stock ticker</label>
+              <Input
+                placeholder="e.g. RELIANCE"
+                value={holdingTicker}
+                onChange={(event) => setHoldingTicker(event.target.value.toUpperCase())}
+                maxLength={24}
+                required
+              />
+            </div>
+            <div>
+              <label className="text-[11px] font-medium text-muted-foreground">Quantity</label>
+              <Input
+                type="number"
+                min="0.000001"
+                step="any"
+                placeholder="Shares"
+                value={holdingQuantity}
+                onChange={(event) => setHoldingQuantity(event.target.value)}
+                required
+              />
+            </div>
+            <div>
+              <label className="text-[11px] font-medium text-muted-foreground">Buy price per share (₹)</label>
+              <Input
+                type="number"
+                min="0.01"
+                step="0.01"
+                placeholder="₹"
+                value={holdingBuyPrice}
+                onChange={(event) => setHoldingBuyPrice(event.target.value)}
+                required
+              />
+            </div>
+            <div className="flex items-end justify-end gap-2">
+              <Button type="button" variant="ghost" size="sm" onClick={() => setShowHoldingForm(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" size="sm" disabled={addingHolding}>
+                {addingHolding ? "Adding..." : "Save Holding"}
+              </Button>
+            </div>
+          </form>
+        )}
+
+        {loading ? (
+          <div className="h-28 animate-pulse rounded-xl bg-secondary/40" />
+        ) : !portfolio?.holdings.length ? (
+          <p className="py-4 text-center text-sm text-muted-foreground">
+            Your portfolio has no stock holdings yet.
+          </p>
+        ) : (
+          <div className="max-h-80 divide-y divide-border/60 overflow-auto">
+            {portfolio.holdings.map((holding) => (
+              <div key={holding.ticker} className="flex items-center justify-between gap-3 py-3">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold">{holding.name}</p>
+                  <p className="font-mono text-xs text-muted-foreground">
+                    {holding.ticker} · {holding.quantity.toLocaleString("en-IN")} shares · Buy {formatINR(holding.buy_price, 2)}
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={holdingBusyTicker === holding.ticker}
+                  onClick={() => void handleDeletePortfolioHolding(holding.ticker)}
+                  aria-label={`Remove ${holding.ticker} from your portfolio`}
+                >
+                  <Trash2 className="h-3.5 w-3.5 text-rose-400" />
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
 
       {/* SMTP Email Service Configuration */}
       <Card className="border-blue-500/25 space-y-4">

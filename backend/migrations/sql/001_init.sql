@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS users (
     google_sub VARCHAR(128) UNIQUE,
     preferred_model VARCHAR(64) NOT NULL DEFAULT 'llama3.2',
     risk_profile VARCHAR(32) NOT NULL DEFAULT 'moderate',
+    profile_image TEXT,
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
     is_admin BOOLEAN NOT NULL DEFAULT FALSE,
     email_verified BOOLEAN NOT NULL DEFAULT TRUE,
@@ -95,6 +96,29 @@ CREATE TABLE IF NOT EXISTS holdings (
 CREATE INDEX IF NOT EXISTS idx_holdings_portfolio_id ON holdings(portfolio_id);
 CREATE INDEX IF NOT EXISTS idx_holdings_ticker ON holdings(ticker);
 
+CREATE TABLE IF NOT EXISTS portfolio_history_snapshots (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    snapshot_date VARCHAR(10) NOT NULL,
+    current_value DOUBLE PRECISION NOT NULL,
+    invested_amount DOUBLE PRECISION NOT NULL,
+    holdings_json TEXT NOT NULL DEFAULT '[]',
+    CONSTRAINT uq_portfolio_history_user_date UNIQUE (user_id, snapshot_date)
+);
+
+CREATE INDEX IF NOT EXISTS idx_portfolio_history_user_date
+    ON portfolio_history_snapshots(user_id, snapshot_date);
+
+CREATE TABLE IF NOT EXISTS tracked_mutual_funds (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    scheme_code INTEGER NOT NULL,
+    fund_json TEXT NOT NULL,
+    CONSTRAINT uq_tracked_fund_user_scheme UNIQUE (user_id, scheme_code)
+);
+
+CREATE INDEX IF NOT EXISTS idx_tracked_funds_user ON tracked_mutual_funds(user_id);
+
 CREATE TABLE IF NOT EXISTS ipo (
     id SERIAL PRIMARY KEY,
     company VARCHAR(180) NOT NULL UNIQUE,
@@ -178,4 +202,13 @@ CREATE TABLE IF NOT EXISTS system_settings (
     setting_key VARCHAR(100) PRIMARY KEY,
     value_json TEXT NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS broker_sessions (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+    broker_user_id VARCHAR(64) NOT NULL,
+    broker_user_name VARCHAR(120) NOT NULL,
+    encrypted_access_token TEXT NOT NULL,
+    connected_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

@@ -8,6 +8,7 @@ import {
   ArrowUpRight,
   BookmarkPlus,
   CheckCircle2,
+  Landmark,
   Newspaper,
   Radio,
   RefreshCw,
@@ -17,23 +18,31 @@ import {
   TrendingDown,
   TrendingUp,
 } from "lucide-react";
+import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 import {
   FactorRadarChart,
   FinancialsBarChart,
-  PriceTrendChart,
-  type PriceTimeframe,
 } from "@/components/charts/StockCharts";
+import { ChartPanel } from "@/components/charts/ChartPanel";
+import type { ChartTimeframe } from "@/components/charts/ChartToolbar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { marketApi } from "@/lib/api";
-import type { IntradayChartData, MarketSearchItem, StockAnalysisData } from "@/lib/types";
+import type {
+  IntradayChartData,
+  MarketSearchItem,
+  MutualFundDetail,
+  MutualFundSearchItem,
+  StockAnalysisData,
+} from "@/lib/types";
 import { cn, formatCrores, formatINR, formatSignedPct, ratingTone } from "@/lib/utils";
 import { useAppStore } from "@/store/useAppStore";
 
 type ExchangeOption = "AUTO" | "NSE" | "BSE" | "MCX";
+type AnalysisMode = "stocks" | "mutual_funds";
 
 const QUICK_INSTRUMENTS: Array<{ symbol: string; exchange: ExchangeOption; label: string }> = [
   { symbol: "RELIANCE", exchange: "NSE", label: "RELIANCE" },
@@ -64,12 +73,19 @@ function StockAnalysisContent() {
   const [intraday1m, setIntraday1m] = useState<IntradayChartData | null>(null);
   const [intraday1d, setIntraday1d] = useState<IntradayChartData | null>(null);
   const [intradayLoading, setIntradayLoading] = useState(false);
-  const [chartTimeframe, setChartTimeframe] = useState<PriceTimeframe>("1m");
+  const [chartTimeframe, setChartTimeframe] = useState<ChartTimeframe>("1m");
   const [autoLive, setAutoLive] = useState(true);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [watchMessage, setWatchMessage] = useState<string | null>(null);
+  const [analysisMode, setAnalysisMode] = useState<AnalysisMode>("stocks");
+  const [fundQuery, setFundQuery] = useState("");
+  const [fundSuggestions, setFundSuggestions] = useState<MutualFundSearchItem[]>([]);
+  const [fundDetail, setFundDetail] = useState<MutualFundDetail | null>(null);
+  const [fundLoading, setFundLoading] = useState(false);
+  const [fundSearching, setFundSearching] = useState(false);
+  const [fundError, setFundError] = useState<string | null>(null);
 
   const fetchIntraday = useCallback(
     async (sym: string, targetExch: ExchangeOption, tf: "1m" | "1D") => {
@@ -104,6 +120,7 @@ function StockAnalysisContent() {
       setIntraday1m(null);
       setIntraday1d(null);
     }
+
     setShowSuggestions(false);
     setError(null);
     setWatchMessage(null);
@@ -132,25 +149,68 @@ function StockAnalysisContent() {
     }
   }
 
+  async function loadMutualFund(schemeCode: number) {
+    setFundLoading(true);
+    setFundError(null);
+    setFundDetail(null);
+    setFundSuggestions([]);
+    try {
+      setFundDetail(await marketApi.getMutualFundDetail(schemeCode));
+    } catch (err) {
+      setFundError(err instanceof Error ? err.message : "Could not load mutual fund analysis.");
+    } finally {
+      setFundLoading(false);
+    }
+  }
+
   useEffect(() => {
     loadTicker(urlTicker || activeTicker || "RELIANCE", exchange, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [urlTicker]);
 
+  useEffect(() => {
+    const query = fundQuery.trim();
+    if (analysisMode !== "mutual_funds" || query.length < 2) {
+      setFundSuggestions([]);
+      setFundSearching(false);
+      return;
+    }
+    let active = true;
+    const timer = setTimeout(() => {
+      setFundSearching(true);
+      marketApi
+        .searchMutualFunds(query, 10)
+        .then((res) => {
+          if (active) setFundSuggestions(res.items);
+        })
+        .catch((err) => {
+          if (active) setFundError(err instanceof Error ? err.message : "Fund search failed.");
+        })
+        .finally(() => {
+          if (active) setFundSearching(false);
+        });
+    }, 250);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [analysisMode, fundQuery]);
+
   // Live 15-second price & intraday chart polling
   useEffect(() => {
-    if (!autoLive || !analysis?.stock?.ticker) return;
+    if (analysisMode !== "stocks" || !autoLive || !analysis?.stock?.ticker) return;
     const stockExch = (
       ["NSE", "BSE", "MCX"].includes(analysis.stock.exchange.toUpperCase())
         ? analysis.stock.exchange.toUpperCase()
         : "AUTO"
     ) as ExchangeOption;
-    const activeIntradayTf: "1m" | "1D" = chartTimeframe === "1D" ? "1D" : "1m";
+    if (chartTimeframe === "1D" || chartTimeframe === "1W" || chartTimeframe === "1M") return;
+    const activeIntradayTf: "1m" | "1D" = chartTimeframe === "1m" ? "1m" : "1D";
     const intervalId = setInterval(() => {
       fetchIntraday(analysis.stock.ticker, stockExch, activeIntradayTf);
     }, 15000);
     return () => clearInterval(intervalId);
-  }, [autoLive, analysis?.stock?.ticker, analysis?.stock?.exchange, chartTimeframe, fetchIntraday]);
+  }, [analysisMode, autoLive, analysis?.stock?.ticker, analysis?.stock?.exchange, chartTimeframe, fetchIntraday]);
 
   useEffect(() => {
     const q = tickerInput.trim();
@@ -185,12 +245,25 @@ function StockAnalysisContent() {
 
   const stock = analysis?.stock;
   const rec = analysis?.recommendation;
-  const activeIntraday = chartTimeframe === "1D" ? (intraday1d || intraday1m) : (intraday1m || intraday1d);
-  const liveCmp = activeIntraday?.cmp ?? stock?.cmp ?? 0;
-  const livePrevClose = activeIntraday?.prev_close ?? stock?.prev_close ?? 0;
+  const usesIntraday = chartTimeframe === "1m" || chartTimeframe === "5m" || chartTimeframe === "15m" || chartTimeframe === "30m" || chartTimeframe === "1H";
+  const activeIntraday = usesIntraday ? (chartTimeframe === "1m" ? intraday1m : intraday1d) : null;
+  const liveMarketSnapshot = intraday1m ?? intraday1d;
+  const liveCmp = liveMarketSnapshot?.cmp ?? stock?.cmp ?? 0;
+  const livePrevClose = liveMarketSnapshot?.prev_close ?? stock?.prev_close ?? 0;
   const liveDayChange =
-    activeIntraday?.day_change ?? Number((liveCmp - livePrevClose).toFixed(2));
-  const liveDayChangePct = activeIntraday?.day_change_pct ?? stock?.day_change_pct ?? 0;
+    liveMarketSnapshot?.day_change ?? Number((liveCmp - livePrevClose).toFixed(2));
+  const liveDayChangePct = liveMarketSnapshot?.day_change_pct ?? stock?.day_change_pct ?? 0;
+  const fundChartData = fundDetail?.nav_history.slice(-260) ?? [];
+  const fundReturns: Array<{ label: string; value: number | null }> = fundDetail
+    ? [
+        { label: "1M", value: fundDetail.return_1m },
+        { label: "3M", value: fundDetail.return_3m },
+        { label: "6M", value: fundDetail.return_6m },
+        { label: "1Y", value: fundDetail.return_1y },
+        { label: "3Y", value: fundDetail.return_3y },
+        { label: "5Y", value: fundDetail.return_5y },
+      ]
+    : [];
   const rangeSpan = Math.max((stock?.high_52w ?? 1) - (stock?.low_52w ?? 0), 0.01);
   const range52wPos = stock
     ? Math.min(100, Math.max(0, ((liveCmp - stock.low_52w) / rangeSpan) * 100))
@@ -203,13 +276,17 @@ function StockAnalysisContent() {
         <div>
           <div className="inline-flex items-center gap-2 rounded-full border border-sky-500/30 bg-sky-500/10 px-3 py-1 text-xs font-semibold text-sky-700 dark:text-sky-300">
             <Sparkles className="h-3.5 w-3.5" />
-            Real-Time 1m &amp; 1D Intraday · Quant Fundamentals · AI Verdict
+            {analysisMode === "stocks"
+              ? "Real-Time Prices · Quant Fundamentals · AI Verdict"
+              : "Live NAV History · Returns · Fund Risk Analysis"}
           </div>
           <h1 className="mt-2 text-2xl sm:text-3xl font-bold tracking-tight">
-            Stock &amp; Commodity Analysis Cockpit
+            {analysisMode === "stocks" ? "Stock & Commodity Analysis Cockpit" : "Mutual Fund Analysis"}
           </h1>
           <p className="text-sm text-muted-foreground">
-            Live NSE, BSE, and MCX resolution with real-time price ticks, 1-min &amp; 1-day intraday graphs, DMA trends, and AI 0–100 scoring.
+            {analysisMode === "stocks"
+              ? "Live NSE, BSE, and MCX resolution with real-time price ticks, intraday graphs, DMA trends, and AI scoring."
+              : "Search Indian mutual funds for NAV history, trailing returns, volatility, drawdown, and risk details."}
           </p>
         </div>
 
@@ -218,7 +295,10 @@ function StockAnalysisContent() {
             e.preventDefault();
             loadTicker(tickerInput, exchange, false);
           }}
-          className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full lg:w-auto"
+          className={cn(
+            "flex flex-wrap sm:flex-nowrap items-center gap-2 w-full lg:w-auto",
+            analysisMode !== "stocks" && "hidden"
+          )}
         >
           <select
             aria-label="Select exchange"
@@ -280,6 +360,209 @@ function StockAnalysisContent() {
         </form>
       </div>
 
+      <div className="inline-flex rounded-xl border border-border bg-card/70 p-1">
+        {([
+          ["stocks", "Stocks & Commodities"],
+          ["mutual_funds", "Mutual Funds"],
+        ] as const).map(([mode, label]) => (
+          <button
+            key={mode}
+            type="button"
+            onClick={() => setAnalysisMode(mode)}
+            className={cn(
+              "rounded-lg px-3 py-2 text-xs font-semibold transition-colors",
+              analysisMode === mode
+                ? "bg-sky-500/15 text-sky-700 dark:text-sky-300 shadow-sm"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            {mode === "mutual_funds" && <Landmark className="mr-1.5 inline h-3.5 w-3.5" />}
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {analysisMode === "mutual_funds" && (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (fundSuggestions[0]) {
+              loadMutualFund(fundSuggestions[0].scheme_code);
+            } else {
+              setFundError("Search for a fund and select a result to open its analysis.");
+            }
+          }}
+          className="flex flex-col sm:flex-row gap-2"
+        >
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+            <Input
+              value={fundQuery}
+              onChange={(event) => {
+                setFundError(null);
+                setFundQuery(event.target.value);
+              }}
+              placeholder="Search mutual funds by scheme name or fund house..."
+              className="pl-9"
+              aria-label="Search mutual funds"
+            />
+            {fundSuggestions.length > 0 && (
+              <div className="absolute left-0 right-0 top-12 z-40 max-h-72 overflow-y-auto rounded-xl border border-border bg-card/95 shadow-2xl divide-y divide-border/60">
+                {fundSuggestions.map((fund) => (
+                  <button
+                    key={fund.scheme_code}
+                    type="button"
+                    onMouseDown={(event) => {
+                      event.preventDefault();
+                      loadMutualFund(fund.scheme_code);
+                    }}
+                    className="w-full px-3.5 py-2.5 text-left text-xs hover:bg-secondary/70"
+                  >
+                    <span className="font-semibold">{fund.scheme_name}</span>
+                    <span className="ml-2 font-mono text-[10px] text-muted-foreground">
+                      AMFI {fund.scheme_code}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          <Button type="submit" disabled={fundSearching || fundLoading}>
+            {fundSearching ? "Searching..." : "Analyze Fund"}
+          </Button>
+        </form>
+      )}
+
+      {analysisMode === "mutual_funds" && (
+        <div className="space-y-5">
+          {fundLoading && <div className="glass-card h-72 rounded-2xl animate-pulse" />}
+          {fundError && !fundLoading && (
+            <Card className="border-rose-500/30">
+              <p role="alert" className="text-sm text-rose-500">{fundError}</p>
+            </Card>
+          )}
+          {fundDetail && !fundLoading && (
+            <>
+              <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
+                <Card className="xl:col-span-2 space-y-4 border-t-4 border-t-indigo-500">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge className="font-mono text-[10px]">AMFI #{fundDetail.scheme_code}</Badge>
+                        <Badge>{fundDetail.risk_level} Risk</Badge>
+                        <Badge className="text-[10px]">{fundDetail.scheme_type}</Badge>
+                      </div>
+                      <h2 className="text-lg font-extrabold">{fundDetail.scheme_name}</h2>
+                      <p className="text-xs text-muted-foreground">
+                        {fundDetail.fund_house} · {fundDetail.category} · NAV as of {fundDetail.latest_date}
+                      </p>
+                    </div>
+                    <Link href="/mutual-funds">
+                      <Button type="button" size="sm" variant="secondary">
+                        <Landmark className="h-3.5 w-3.5" />
+                        Fund Explorer
+                      </Button>
+                    </Link>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {[
+                      { label: "Latest NAV", value: formatINR(fundDetail.latest_nav, 2) },
+                      { label: "Day Change", value: formatSignedPct(fundDetail.day_change_pct) },
+                      { label: "Expense Ratio", value: fundDetail.expense_ratio == null ? "—" : `${fundDetail.expense_ratio.toFixed(2)}%` },
+                      { label: "Volatility", value: `${fundDetail.volatility_pct.toFixed(1)}%` },
+                    ].map((metric) => (
+                      <div key={metric.label} className="rounded-xl border border-border bg-background/60 p-3">
+                        <p className="text-[10px] text-muted-foreground">{metric.label}</p>
+                        <p className="mt-1 truncate font-mono text-sm font-bold">{metric.value}</p>
+                      </div>
+                    ))}
+                  </div>
+                </Card>
+                <Card className="space-y-3">
+                  <div>
+                    <h3 className="text-sm font-bold">Risk &amp; Drawdown</h3>
+                    <p className="text-[11px] text-muted-foreground">Historical measures, not a forecast</p>
+                  </div>
+                  <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 p-3">
+                    <p className="text-[11px] text-muted-foreground">Maximum drawdown</p>
+                    <p className="mt-1 font-mono text-xl font-extrabold text-amber-700 dark:text-amber-300">
+                      {fundDetail.max_drawdown_pct.toFixed(2)}%
+                    </p>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    {fundDetail.risk_level} risk · {fundDetail.source} data. Review the scheme mandate and portfolio before investing.
+                  </p>
+                </Card>
+              </div>
+
+              <Card className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold">NAV History</h3>
+                    <p className="text-[11px] text-muted-foreground">Most recent {fundChartData.length} available NAV observations</p>
+                  </div>
+                </div>
+                <div className="h-64 w-full rounded-xl border border-border bg-background/50 p-2">
+                  {fundChartData.length > 1 ? (
+                    <ResponsiveContainer width="100%" height="100%">
+                      <AreaChart data={fundChartData}>
+                        <defs>
+                          <linearGradient id="analysisFundNav" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#6366f1" stopOpacity={0.3} />
+                            <stop offset="95%" stopColor="#6366f1" stopOpacity={0.02} />
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" opacity={0.5} />
+                        <XAxis dataKey="date" tickFormatter={(value: string) => value.slice(0, 7)} minTickGap={30} />
+                        <YAxis domain={["auto", "auto"]} tickFormatter={(value: number) => value.toFixed(0)} width={50} />
+                        <Tooltip
+                          formatter={(value: number) => [formatINR(value, 2), "NAV"]}
+                          labelFormatter={(value: string) => `Date: ${value}`}
+                          contentStyle={{
+                            backgroundColor: "hsl(var(--card))",
+                            borderColor: "hsl(var(--border))",
+                            borderRadius: "0.75rem",
+                            fontSize: "11px",
+                          }}
+                        />
+                        <Area type="monotone" dataKey="nav" stroke="#6366f1" strokeWidth={2} fill="url(#analysisFundNav)" />
+                      </AreaChart>
+                    </ResponsiveContainer>
+                  ) : (
+                    <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
+                      NAV history is not available for this scheme.
+                    </div>
+                  )}
+                </div>
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                  {fundReturns.map(({ label, value }) => {
+                    return (
+                      <div key={label} className="rounded-lg border border-border bg-secondary/40 p-2.5">
+                        <p className="text-[10px] font-semibold text-muted-foreground">{label}</p>
+                        <p className={cn("mt-1 font-mono text-sm font-bold", (value ?? 0) >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400")}>
+                          {value == null ? "—" : `${value >= 0 ? "+" : ""}${value.toFixed(2)}%`}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              </Card>
+            </>
+          )}
+          {!fundDetail && !fundLoading && !fundError && (
+            <Card className="border-dashed text-center">
+              <Landmark className="mx-auto h-8 w-8 text-indigo-500" />
+              <p className="mt-2 text-sm font-semibold">Search a mutual fund to start its analysis</p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Compare NAV performance, risk, drawdown, expense ratio, and historical returns.
+              </p>
+            </Card>
+          )}
+        </div>
+      )}
+
+      {analysisMode === "stocks" && (
+        <>
       {/* Quick Ticker Pills across NSE, BSE, and MCX */}
       <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 sm:flex-wrap">
         <span className="shrink-0 text-xs font-medium text-muted-foreground">NSE · BSE · MCX:</span>
@@ -557,7 +840,7 @@ function StockAnalysisContent() {
                 <div>
                   <CardTitle className="text-base flex items-center gap-2">
                     <Activity className="h-4 w-4 text-emerald-500" />
-                    Live Price Action · 1-Min, 1-Day Intraday &amp; DMA Trend
+                    Live Price Action · Multi-interval OHLCV
                   </CardTitle>
                   <p className="text-xs text-muted-foreground">
                     50-DMA: {formatINR(stock.dma_50)} · 200-DMA: {formatINR(stock.dma_200)} · RSI-14:{" "}
@@ -571,27 +854,33 @@ function StockAnalysisContent() {
                 </div>
                 <Badge className="font-mono text-[10px]">
                   {chartTimeframe === "1m"
-                    ? "1-Min Live Bars"
-                    : chartTimeframe === "1D"
-                      ? "5-Min 1D Intraday"
+                    ? "1-Minute"
+                    : chartTimeframe === "5m" || chartTimeframe === "15m" || chartTimeframe === "30m" || chartTimeframe === "1H"
+                      ? `Aggregated ${chartTimeframe}`
                       : `${chartTimeframe} Historical`}
                 </Badge>
               </CardHeader>
-              <PriceTrendChart
-                data={analysis.price_history}
+              <ChartPanel
+                history={analysis.price_history}
                 intraday1m={intraday1m?.points}
-                intraday1d={intraday1d?.points}
+                intraday5m={intraday1d?.points}
                 intradayLoading={intradayLoading}
+                ticker={stock.ticker}
+                exchange={stock.exchange}
+                livePrice={liveCmp}
                 activeTimeframe={chartTimeframe}
+                liveTickEnabled={autoLive}
+                onLiveTickChange={setAutoLive}
                 onTimeframeChange={(tf) => {
                   setChartTimeframe(tf);
-                  if ((tf === "1m" && !intraday1m) || (tf === "1D" && !intraday1d)) {
+                  if ((tf === "1m" && !intraday1m) ||
+                    ((tf === "5m" || tf === "15m" || tf === "30m" || tf === "1H") && !intraday1d)) {
                     const exch = (
                       ["NSE", "BSE", "MCX"].includes(stock.exchange.toUpperCase())
                         ? stock.exchange.toUpperCase()
                         : "AUTO"
                     ) as ExchangeOption;
-                    fetchIntraday(stock.ticker, exch, tf === "1D" ? "1D" : "1m");
+                    fetchIntraday(stock.ticker, exch, tf === "1m" ? "1m" : "1D");
                   }
                 }}
                 prevClose={livePrevClose}
@@ -718,6 +1007,8 @@ function StockAnalysisContent() {
               </div>
             </Card>
           )}
+        </>
+      )}
         </>
       )}
     </div>

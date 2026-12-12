@@ -12,7 +12,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from app.api.deps import get_current_user, get_repo
 from app.core.security import normalize_ticker
 from app.db.repository import MarketRepository
-from app.schemas.market import HoldingInput, PortfolioCSVRequest, WatchlistSendAlertRequest
+from app.schemas.market import (
+    HoldingInput,
+    PortfolioCSVRequest,
+    PortfolioHistorySyncRequest,
+    TrackedMutualFundsSyncRequest,
+    WatchlistSendAlertRequest,
+)
 from app.services.alert_service import send_user_portfolio_news_alert
 from app.services.live_market_sync import LiveMarketSyncService
 from app.services.portfolio_engine import analyze_portfolio, parse_portfolio_csv
@@ -126,6 +132,50 @@ async def get_portfolio_analysis(
     portfolio = repo.get_or_create_default_portfolio(user_id)
     holdings = repo.get_portfolio_holdings(int(portfolio["id"]))
     return await _analyze_holdings(holdings, repo, portfolio_name=str(portfolio["name"]), user_id=user_id)
+
+
+@router.get("/history", summary="Get account portfolio performance history")
+async def get_portfolio_history(
+    user: dict[str, Any] = Depends(get_current_user),
+    repo: MarketRepository = Depends(get_repo),
+) -> dict[str, Any]:
+    """Return saved end-of-visit portfolio history for the signed-in user."""
+    items = repo.list_portfolio_history(int(user["id"]))
+    return {"items": items}
+
+
+@router.put("/history", summary="Sync account portfolio performance history")
+async def sync_portfolio_history(
+    payload: PortfolioHistorySyncRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+    repo: MarketRepository = Depends(get_repo),
+) -> dict[str, Any]:
+    """Upsert daily snapshots owned by the authenticated account."""
+    items = repo.save_portfolio_history(
+        int(user["id"]),
+        [item.model_dump(mode="json") for item in payload.items],
+    )
+    return {"items": items}
+
+
+@router.get("/mutual-funds", summary="Get account tracked mutual funds")
+async def get_tracked_mutual_funds(
+    user: dict[str, Any] = Depends(get_current_user),
+    repo: MarketRepository = Depends(get_repo),
+) -> dict[str, Any]:
+    """Return tracked fund positions for the signed-in user."""
+    return {"funds": repo.list_tracked_mutual_funds(int(user["id"]))}
+
+
+@router.put("/mutual-funds", summary="Sync account tracked mutual funds")
+async def sync_tracked_mutual_funds(
+    payload: TrackedMutualFundsSyncRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+    repo: MarketRepository = Depends(get_repo),
+) -> dict[str, Any]:
+    """Replace the signed-in user's tracked mutual fund positions."""
+    funds = [fund.model_dump(mode="json") for fund in payload.funds]
+    return {"funds": repo.replace_tracked_mutual_funds(int(user["id"]), funds)}
 
 
 @router.post("/sync", summary="Refresh live market prices for all portfolio holdings")

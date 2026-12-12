@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS users (
     google_sub TEXT UNIQUE,
     preferred_model TEXT NOT NULL DEFAULT 'llama3.2',
     risk_profile TEXT NOT NULL DEFAULT 'moderate',
+    profile_image TEXT,
     is_active INTEGER NOT NULL DEFAULT 1,
     is_admin INTEGER NOT NULL DEFAULT 0,
     email_verified INTEGER NOT NULL DEFAULT 1,
@@ -111,6 +112,30 @@ CREATE TABLE IF NOT EXISTS holdings (
 CREATE INDEX IF NOT EXISTS idx_holdings_portfolio_id ON holdings(portfolio_id);
 CREATE INDEX IF NOT EXISTS idx_holdings_ticker ON holdings(ticker);
 
+CREATE TABLE IF NOT EXISTS portfolio_history_snapshots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    snapshot_date TEXT NOT NULL,
+    current_value REAL NOT NULL,
+    invested_amount REAL NOT NULL,
+    holdings_json TEXT NOT NULL DEFAULT '[]',
+    UNIQUE(user_id, snapshot_date)
+);
+
+CREATE INDEX IF NOT EXISTS idx_portfolio_history_user_date
+    ON portfolio_history_snapshots(user_id, snapshot_date);
+
+CREATE TABLE IF NOT EXISTS tracked_mutual_funds (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    scheme_code INTEGER NOT NULL,
+    fund_json TEXT NOT NULL,
+    UNIQUE(user_id, scheme_code)
+);
+
+CREATE INDEX IF NOT EXISTS idx_tracked_funds_user
+    ON tracked_mutual_funds(user_id);
+
 CREATE TABLE IF NOT EXISTS ipo (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     company TEXT NOT NULL UNIQUE,
@@ -197,6 +222,15 @@ CREATE TABLE IF NOT EXISTS system_settings (
     value_json TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS broker_sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+    broker_user_id TEXT NOT NULL,
+    broker_user_name TEXT NOT NULL,
+    encrypted_access_token TEXT NOT NULL,
+    connected_at TEXT NOT NULL
+);
 """
 
 
@@ -234,6 +268,7 @@ class DatabaseManager:
                     cur.execute(ddl)
                     cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE;")
                     cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT TRUE;")
+                    cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_image TEXT;")
                     cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS eod_alerts_enabled BOOLEAN NOT NULL DEFAULT FALSE;")
                     cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS alert_email VARCHAR(255) NOT NULL DEFAULT '';")
                     cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS alert_send_time_ist VARCHAR(10) NOT NULL DEFAULT '15:45';")
@@ -253,6 +288,8 @@ class DatabaseManager:
                     conn.execute("ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0")
                 if "email_verified" not in cols:
                     conn.execute("ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 1")
+                if "profile_image" not in cols:
+                    conn.execute("ALTER TABLE users ADD COLUMN profile_image TEXT")
                 if "eod_alerts_enabled" not in cols:
                     conn.execute("ALTER TABLE users ADD COLUMN eod_alerts_enabled INTEGER NOT NULL DEFAULT 0")
                 if "alert_email" not in cols:

@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import hmac
+import re
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -26,6 +29,7 @@ from app.db.repository import MarketRepository
 from app.schemas.market import (
     AuthResponse,
     LoginRequest,
+    ProfileImageUpdate,
     RefreshTokenRequest,
     RegisterOtpVerifyRequest,
     RegisterRequest,
@@ -48,6 +52,7 @@ def _to_user_response(user: dict[str, Any]) -> UserResponse:
         auth_provider=user["auth_provider"],
         preferred_model=user["preferred_model"],
         risk_profile=user["risk_profile"],
+        profile_image=user.get("profile_image"),
         is_admin=is_primary_admin,
     )
 
@@ -309,6 +314,48 @@ def update_preferences(
         risk_profile=payload.risk_profile,
         full_name=clean_name,
     )
+    if not updated:
+        raise HTTPException(status_code=404, detail="User not found.")
+    return _to_user_response(updated)
+
+
+@router.put("/profile-image", response_model=UserResponse, summary="Sync the authenticated user's profile image")
+def update_profile_image(
+    payload: ProfileImageUpdate,
+    current_user: dict[str, Any] = Depends(get_current_user),
+    repo: MarketRepository = Depends(get_repo),
+) -> UserResponse:
+    """Persist an account avatar so it is available across signed-in devices."""
+    data_uri = payload.profile_image
+    if data_uri is not None:
+        match = re.fullmatch(
+            r"data:(image/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/]*={0,2})",
+            data_uri,
+        )
+        if not match:
+            raise HTTPException(status_code=422, detail="Upload a valid PNG, JPEG, WebP, or GIF image.")
+        try:
+            image_bytes = base64.b64decode(match.group(2), validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise HTTPException(status_code=422, detail="Profile image data is invalid.") from exc
+        if not image_bytes or len(image_bytes) > 1024 * 1024:
+            raise HTTPException(status_code=413, detail="Profile images must be smaller than or equal to 1 MB.")
+
+        mime_type = match.group(1)
+        valid_signature = (
+            (mime_type == "image/png" and image_bytes.startswith(b"\x89PNG\r\n\x1a\n"))
+            or (mime_type == "image/jpeg" and image_bytes.startswith(b"\xff\xd8\xff"))
+            or (mime_type == "image/gif" and image_bytes.startswith((b"GIF87a", b"GIF89a")))
+            or (
+                mime_type == "image/webp"
+                and image_bytes.startswith(b"RIFF")
+                and image_bytes[8:12] == b"WEBP"
+            )
+        )
+        if not valid_signature:
+            raise HTTPException(status_code=422, detail="Image content does not match its file type.")
+
+    updated = repo.update_user_profile_image(int(current_user["id"]), data_uri)
     if not updated:
         raise HTTPException(status_code=404, detail="User not found.")
     return _to_user_response(updated)

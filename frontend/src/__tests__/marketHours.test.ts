@@ -1,4 +1,8 @@
-import { formatCountdownDuration, getAllMarketCountdowns } from "@/lib/marketHours";
+import {
+  formatCountdownDuration,
+  getAllMarketCountdowns,
+  getLastTradingSessionDate,
+} from "@/lib/marketHours";
 
 describe("3-Market Opening & Closing Countdowns (NSE, BSE, MCX)", () => {
   test("formats countdown durations cleanly including multi-day weekends", () => {
@@ -44,5 +48,16 @@ describe("3-Market Opening & Closing Countdowns (NSE, BSE, MCX)", () => {
     expect(markets.NSE.nextEventIst).toContain("Mon");
     expect(markets.MCX.status).toBe("CLOSED");
     expect(markets.MCX.nextEventIst).toContain("Mon");
+    expect(getLastTradingSessionDate(satUtc)).toBe("2026-12-11");
+  });
+
+  test("keeps MCX closed on public holidays and reports the previous session", () => {
+    // Fri Dec 25 2026 12:00 IST is a public holiday.
+    const holidayUtc = new Date("2026-12-25T06:30:00Z");
+    const markets = Object.fromEntries(getAllMarketCountdowns(holidayUtc).map((m) => [m.market, m]));
+
+    expect(markets.MCX.status).toBe("CLOSED");
+    expect(markets.MCX.nextEventIst).toContain("Mon 28 Dec");
+    expect(getLastTradingSessionDate(holidayUtc)).toBe("2026-12-24");
   });
 });

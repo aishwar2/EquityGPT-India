@@ -8,12 +8,14 @@ import os
 from contextlib import suppress
 from datetime import date, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx
 
 from app.core.cache import get_cache
 
 MFAPI_BASE_URL = "https://api.mfapi.in/mf"
+MF_NAV_CACHE_TTL_SECONDS = 6 * 60 * 60
 
 CURATED_FUNDS: list[dict[str, Any]] = [
     {
@@ -265,12 +267,25 @@ def _nav_on_or_before(points: list[tuple[date, float]], target: date) -> tuple[d
     return ans
 
 
+def _nav_on_or_after(points: list[tuple[date, float]], target: date) -> tuple[date, float] | None:
+    """Return the earliest `(date, nav)` on or after `target`."""
+    lo, hi = 0, len(points)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if points[mid][0] < target:
+            lo = mid + 1
+        else:
+            hi = mid
+    return points[lo] if lo < len(points) else None
+
+
 def compute_nav_metrics(points: list[tuple[date, float]], category: str) -> dict[str, Any]:
     """Compute trailing returns (1M/3M/6M/1Y/3Y/5Y CAGR), volatility, max drawdown, and SIP."""
     if not points:
         return {
             "latest_nav": 0.0,
             "latest_date": "",
+            "latest_nav_date": "",
             "day_change_pct": 0.0,
             "return_1m": None,
             "return_3m": None,
@@ -331,6 +346,7 @@ def compute_nav_metrics(points: list[tuple[date, float]], category: str) -> dict
     return {
         "latest_nav": round(latest_nav, 4),
         "latest_date": latest_dt.isoformat(),
+        "latest_nav_date": latest_dt.isoformat(),
         "day_change_pct": day_change_pct,
         "return_1m": total_return(30),
         "return_3m": total_return(91),
@@ -406,6 +422,10 @@ class MutualFundsEngine:
             "expense_ratio": meta_seed.get("expense_ratio"),
             "latest_nav": meta_seed["fallback_nav"],
             "latest_date": date.today().isoformat(),
+            "latest_nav_date": date.today().isoformat(),
+            "nav_fetched_at_ist": datetime.now(
+                ZoneInfo("Asia/Kolkata")
+            ).isoformat(timespec="minutes"),
             "day_change_pct": 0.0,
             "return_1m": None,
             "return_3m": None,
@@ -425,10 +445,14 @@ class MutualFundsEngine:
         *,
         client: httpx.AsyncClient | None = None,
         include_history: bool = True,
+        force_refresh: bool = False,
+        allow_fallback: bool = True,
     ) -> dict[str, Any]:
         """Fetch live NAV history & compute metrics for one AMFI scheme code."""
         cache = get_cache()
         cache_key = f"mf:detail:{scheme_code}"
+        if force_refresh:
+            cache.delete(cache_key)
         cached = cache.get_json(cache_key)
         if cached is not None:
             if include_history:
@@ -440,12 +464,13 @@ class MutualFundsEngine:
             if seed_meta:
                 fallback = self._build_fallback_summary(seed_meta)
                 if include_history:
-                    fallback["nav_history"] = [
+                    fallback_points = [
                         {"date": (date.today() - timedelta(days=30 * i)).isoformat(), "nav": round(seed_meta["fallback_nav"] * (1 - 0.01 * i), 2)}
                         for i in range(11, -1, -1)
                     ]
+                    fallback["nav_history"] = fallback_points
                     fallback["sip_3y_sample"] = simulate_historical_sip(
-                        [(_parse_mfapi_date(p["date"]) or date.today(), float(p["nav"])) for p in fallback["nav_history"]],
+                        [(date.fromisoformat(p["date"]), float(p["nav"])) for p in fallback_points],
                         monthly_amount=10000.0,
                         months=12,
                     )
@@ -482,16 +507,22 @@ class MutualFundsEngine:
                 "isin_growth": meta.get("isin_growth"),
                 "expense_ratio": seed_meta.get("expense_ratio") if seed_meta else None,
                 **metrics,
+                "nav_fetched_at_ist": datetime.now(
+                    ZoneInfo("Asia/Kolkata")
+                ).isoformat(timespec="minutes"),
                 "sip_3y_sample": simulate_historical_sip(points, monthly_amount=10000.0, months=36),
-                "nav_history": _downsample_history(points, max_points=120),
+                "nav_history": [
+                    {"date": dt.isoformat(), "nav": round(nav, 4)}
+                    for dt, nav in points
+                ],
                 "source": "AMFI / MFAPI Live",
             }
-            cache.set_json(cache_key, result, ttl_seconds=1800)
+            cache.set_json(cache_key, result, ttl_seconds=MF_NAV_CACHE_TTL_SECONDS)
             if include_history:
                 return result
             return {k: v for k, v in result.items() if k != "nav_history"}
         except Exception as exc:
-            if seed_meta:
+            if seed_meta and allow_fallback:
                 fallback = self._build_fallback_summary(seed_meta)
                 if include_history:
                     fallback["nav_history"] = []
@@ -501,6 +532,39 @@ class MutualFundsEngine:
         finally:
             if owns_client:
                 await http_client.aclose()
+
+    async def resolve_purchase_nav(
+        self,
+        scheme_code: int,
+        invested_on: date,
+        amount: float,
+        *,
+        client: httpx.AsyncClient | None = None,
+    ) -> dict[str, Any]:
+        """Resolve a purchase date to the first available AMFI NAV on or after that date."""
+        today_ist = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+        if invested_on > today_ist:
+            raise ValueError("Investment date cannot be in the future.")
+
+        detail = await self.fetch_scheme_detail(
+            scheme_code,
+            client=client,
+            include_history=True,
+            allow_fallback=False,
+        )
+        points = parse_nav_points(detail.get("nav_history") or [])
+        resolved = _nav_on_or_after(points, invested_on)
+        if resolved is None:
+            raise LookupError(f"No NAV is available on or after {invested_on.isoformat()}.")
+
+        resolved_date, purchase_nav = resolved
+        return {
+            "scheme_code": scheme_code,
+            "invested_on": invested_on.isoformat(),
+            "resolved_nav_date": resolved_date.isoformat(),
+            "purchase_nav": purchase_nav,
+            "units": round(amount / purchase_nav, 4),
+        }
 
     async def list_curated_funds(
         self,
@@ -540,7 +604,7 @@ class MutualFundsEngine:
             finally:
                 if owns_client:
                     await http_client.aclose()
-            cache.set_json("mf:curated_list", items, ttl_seconds=1800)
+            cache.set_json("mf:curated_list", items, ttl_seconds=MF_NAV_CACHE_TTL_SECONDS)
 
         categories = sorted({item["category"] for item in items})
         filtered = items
@@ -560,6 +624,7 @@ class MutualFundsEngine:
             "count": len(filtered),
             "categories": categories,
             "source": items[0]["source"] if items else "AMFI / MFAPI Live",
+            "as_of_ist": items[0].get("nav_fetched_at_ist") if items else None,
             "items": filtered,
         }
 

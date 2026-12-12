@@ -196,5 +196,5 @@ async def trigger_single_stock_sync(
         raise HTTPException(status_code=404, detail=f"Stock '{symbol}' not found.")
 
     get_cache().clear_prefix("stocks:")
-    get_cache().delete("dashboard:overview")
+    get_cache().clear_prefix("dashboard:overview:")
     return {"status": "synced", "stock": updated}

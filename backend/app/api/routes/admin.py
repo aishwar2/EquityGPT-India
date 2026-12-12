@@ -8,9 +8,11 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.api.deps import get_current_admin, get_repo
-from app.core.security import hash_password, sanitize_text
+from app.core.cache import get_cache
+from app.core.security import hash_password, normalize_ticker, sanitize_text
 from app.db.repository import MarketRepository
 from app.schemas.market import (
+    AdminStockCreateRequest,
     AdminUserCreateRequest,
     AdminUserListResponse,
     AdminUserResponse,
@@ -169,6 +171,65 @@ def delete_admin_user(
 
     repo.delete_user(user_id)
     return {"deleted": True, "user_id": user_id, "username": target["email"]}
+
+
+@router.get("/stocks", summary="List stocks managed by the admin")
+def list_admin_stocks(repo: MarketRepository = Depends(get_repo)) -> dict[str, Any]:
+    """Return the complete local tracked-stock universe for administration."""
+    stocks = repo.list_stocks(limit=200)
+    return {"count": len(stocks), "items": stocks}
+
+
+@router.post("/stocks", summary="Add a stock to the tracked universe")
+def create_admin_stock(
+    payload: AdminStockCreateRequest,
+    repo: MarketRepository = Depends(get_repo),
+) -> dict[str, Any]:
+    """Create or update a stock profile in the local tracked universe."""
+    try:
+        ticker = normalize_ticker(payload.ticker)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if repo.get_stock_by_ticker(ticker):
+        raise HTTPException(status_code=409, detail=f"Stock '{ticker}' already exists.")
+
+    stock_data = payload.model_dump()
+    stock_data["ticker"] = ticker
+    stock_data["name"] = sanitize_text(payload.name, max_length=180)
+    stock_data["sector"] = sanitize_text(payload.sector, max_length=80)
+    stock_data["industry"] = sanitize_text(payload.industry, max_length=120)
+    stock_data["themes"] = sanitize_text(payload.themes, max_length=255)
+    stock_data["description"] = sanitize_text(payload.description, max_length=5000)
+    stock = repo.upsert_stock_profile(stock_data)
+    cache = get_cache()
+    cache.clear_prefix("stocks:")
+    cache.delete("dashboard:overview")
+    cache.clear_prefix("dashboard:overview:")
+    cache.clear_prefix("scanner:")
+    return stock
+
+
+@router.delete("/stocks/{ticker}", summary="Delete a tracked stock")
+def delete_admin_stock(
+    ticker: str,
+    repo: MarketRepository = Depends(get_repo),
+) -> dict[str, Any]:
+    """Remove a stock and its locally stored financial/recommendation records."""
+    try:
+        symbol = normalize_ticker(ticker)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    deleted = repo.delete_stock_by_ticker(symbol)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Stock '{symbol}' not found.")
+
+    cache = get_cache()
+    cache.clear_prefix("stocks:")
+    cache.delete("dashboard:overview")
+    cache.clear_prefix("dashboard:overview:")
+    cache.clear_prefix("scanner:")
+    cache.delete(f"stock:{symbol}")
+    return {"deleted": True, "ticker": symbol}
 
 
 @router.get("/smtp", response_model=SmtpConfigResponse, summary="Get SMTP email service configuration")

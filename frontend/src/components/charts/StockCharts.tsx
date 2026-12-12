@@ -479,9 +479,15 @@ export function PriceTrendChart({
   );
 }
 
-export function MonthlyPnLChart({ data }: { data: PortfolioMonthlyPnL[] }) {
+export function MonthlyPnLChart({
+  data,
+  height = 270,
+}: {
+  data: PortfolioMonthlyPnL[];
+  height?: number;
+}) {
   return (
-    <div className="h-[270px] w-full">
+    <div className="w-full" style={{ height }}>
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={data} margin={{ top: 10, right: 8, left: 0, bottom: 0 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.16)" />

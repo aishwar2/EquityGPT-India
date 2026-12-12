@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { marketApi } from "@/lib/api";
-import type { ScannerAdvisory, StockItem } from "@/lib/types";
+import type { DashboardData, ScannerAdvisory, StockItem } from "@/lib/types";
 import { cn, formatCrores, formatINR, formatSignedPct, ratingTone } from "@/lib/utils";
 
 const PRESETS = [
@@ -19,6 +19,81 @@ const PRESETS = [
   { key: "momentum", label: "Momentum Stocks" },
   { key: "dividend", label: "Dividend Stocks" },
 ];
+
+function TopMoversCard({
+  title,
+  movers,
+  direction,
+}: {
+  title: string;
+  movers: StockItem[];
+  direction: "gainers" | "losers";
+}) {
+  const isGainer = direction === "gainers";
+  const maxMove = Math.max(...movers.slice(0, 10).map((stock) => Math.abs(stock.day_change_pct)), 1);
+
+  return (
+    <Card className={cn("space-y-3", isGainer ? "border-emerald-500/25" : "border-rose-500/25")}>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          {isGainer ? (
+            <TrendingUp className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+          ) : (
+            <TrendingDown className="h-4 w-4 text-rose-600 dark:text-rose-400" />
+          )}
+          <h2 className="text-base font-bold">{title}</h2>
+        </div>
+        <Badge tone={isGainer
+          ? "border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+          : "border-rose-500/30 bg-rose-500/15 text-rose-700 dark:text-rose-400"}>
+          {Math.min(10, movers.length)} stocks
+        </Badge>
+      </div>
+      <div className="max-h-[560px] divide-y divide-border/60 overflow-y-auto">
+        {movers.slice(0, 10).map((stock, index) => {
+          const barPct = Math.min(100, Math.round((Math.abs(stock.day_change_pct) / maxMove) * 100));
+          return (
+            <Link
+              key={`${direction}:${stock.ticker}`}
+              href={`/analysis?ticker=${encodeURIComponent(stock.ticker)}`}
+              className="flex items-center justify-between gap-3 rounded-lg px-2 py-2.5 transition-colors hover:bg-secondary/35"
+            >
+              <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                <span className={cn(
+                  "num-tabular inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-xs font-bold",
+                  isGainer
+                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+                    : "bg-rose-500/15 text-rose-700 dark:text-rose-400"
+                )}>
+                  {index + 1}
+                </span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <p className="truncate text-sm font-bold text-foreground">{stock.ticker}</p>
+                    {stock.ai_rating && <Badge tone={ratingTone(stock.ai_rating)} className="shrink-0 text-[10px] py-0 px-1.5">{stock.ai_rating}</Badge>}
+                  </div>
+                  <p className="truncate text-xs text-muted-foreground">{stock.name} · {stock.sector}</p>
+                </div>
+              </div>
+              <div className="w-24 shrink-0 text-right">
+                <p className="num-tabular text-xs font-semibold">{formatINR(stock.cmp)}</p>
+                <p className={cn("num-tabular text-xs font-bold", isGainer ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400")}>
+                  {formatSignedPct(stock.day_change_pct)}
+                </p>
+                <div className="mt-1 h-1 overflow-hidden rounded-full bg-secondary">
+                  <div className={cn("h-full rounded-full", isGainer ? "bg-emerald-500" : "bg-rose-500")} style={{ width: `${barPct}%` }} />
+                </div>
+              </div>
+            </Link>
+          );
+        })}
+        {movers.length === 0 && (
+          <p className="py-6 text-center text-sm text-muted-foreground">Mover data is not available.</p>
+        )}
+      </div>
+    </Card>
+  );
+}
 
 export default function MarketScannerPage() {
   const [preset, setPreset] = useState("");
@@ -32,6 +107,21 @@ export default function MarketScannerPage() {
   const [advisory, setAdvisory] = useState<ScannerAdvisory | null>(null);
   const [items, setItems] = useState<StockItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [dashboardData, setDashboardData] = useState<DashboardData | null>(null);
+  const [moversLoading, setMoversLoading] = useState(true);
+  const [moversError, setMoversError] = useState<string | null>(null);
+
+  async function loadMarketMovers() {
+    setMoversLoading(true);
+    setMoversError(null);
+    try {
+      setDashboardData(await marketApi.getDashboard());
+    } catch (error) {
+      setMoversError(error instanceof Error ? error.message : "Unable to load market movers.");
+    } finally {
+      setMoversLoading(false);
+    }
+  }
 
   async function runScan(overridePreset?: string, overrideSector?: string) {
     setLoading(true);
@@ -64,6 +154,7 @@ export default function MarketScannerPage() {
       setSector(initialSector);
     }
     runScan("", initialSector);
+    void loadMarketMovers();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -240,6 +331,28 @@ export default function MarketScannerPage() {
           </Card>
         </div>
       )}
+
+      <section className="space-y-3">
+        <div>
+          <h2 className="text-lg font-bold tracking-tight">Top 10 Gainers &amp; Losers</h2>
+          <p className="text-sm text-muted-foreground">Live market movers, ranked by today&apos;s percentage change.</p>
+        </div>
+        {moversLoading ? (
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+            <Card className="h-72 animate-pulse bg-secondary/30" />
+            <Card className="h-72 animate-pulse bg-secondary/30" />
+          </div>
+        ) : moversError ? (
+          <Card className="border-rose-500/30">
+            <p className="text-sm text-rose-600 dark:text-rose-400">{moversError}</p>
+          </Card>
+        ) : dashboardData ? (
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+            <TopMoversCard title="Top 10 Gainers" movers={dashboardData.top_gainers} direction="gainers" />
+            <TopMoversCard title="Top 10 Losers" movers={dashboardData.top_losers ?? []} direction="losers" />
+          </div>
+        ) : null}
+      </section>
 
       {/* Strategy Presets */}
       <div className="flex items-center sm:flex-wrap gap-2 overflow-x-auto no-scrollbar pb-1">

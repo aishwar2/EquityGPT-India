@@ -15,7 +15,8 @@ from app.core.cache import get_cache
 from app.core.security import normalize_ticker
 from app.db.repository import MarketRepository
 from app.services.ipo_engine import LiveIPOSyncEngine, are_stored_ipos_relevant, evaluate_ipo
-from app.services.live_market_sync import LiveMarketSyncService
+from app.services.live_market_sync import LiveMarketSyncService, to_yahoo_nse_symbol
+from app.services.market_performance import calculate_ten_session_performance, top_market_movers
 from app.services.news_engine import NewsEngine, ist_today_bounds
 from app.services.scoring_engine import score_stock
 
@@ -275,7 +276,7 @@ async def dashboard_overview(repo: MarketRepository = Depends(get_repo)) -> dict
     """Return Indian market indices, command center outlook, top AI picks, IPOs, and today's news."""
     today_str, today_start_utc = ist_today_bounds()
     cache = get_cache()
-    cache_key = f"dashboard:overview:{today_str}"
+    cache_key = f"dashboard:overview:v2:{today_str}"
     cached = cache.get_json(cache_key)
     if cached is not None:
         return cached
@@ -287,7 +288,7 @@ async def dashboard_overview(repo: MarketRepository = Depends(get_repo)) -> dict
         # Refresh today's RSS in background so dashboard responds instantaneously
         asyncio.create_task(NewsEngine(repo).ensure_todays_news())
 
-    stocks = repo.list_stocks(limit=100)
+    stocks = repo.list_stocks(limit=1000)
     scored = []
     sector_changes: dict[str, list[float]] = defaultdict(list)
 
@@ -299,6 +300,7 @@ async def dashboard_overview(repo: MarketRepository = Depends(get_repo)) -> dict
     top_picks = sorted(scored, key=lambda x: x["ai_score"], reverse=True)[:5]
     top_gainers = sorted(scored, key=lambda x: x["day_change_pct"], reverse=True)[:10]
     top_losers = sorted(scored, key=lambda x: x["day_change_pct"])[:10]
+    top_20_movers = top_market_movers(scored)
     sector_heatmap = [
         {
             "sector": sec,
@@ -355,9 +357,69 @@ async def dashboard_overview(repo: MarketRepository = Depends(get_repo)) -> dict
         "top_ai_picks": top_picks,
         "top_gainers": top_gainers,
         "top_losers": top_losers,
+        "top_20_gainers": top_20_movers["gainers"],
+        "top_20_losers": top_20_movers["losers"],
         "sector_heatmap": sector_heatmap,
         "open_ipos": highlighted_ipos,
         "latest_news": news,
     }
     cache.set_json(cache_key, payload, ttl_seconds=120)
     return payload
+
+
+@router.get("/market-performance/10d", summary="Top market performers across the last 10 trading sessions")
+async def ten_day_market_performance(
+    repo: MarketRepository = Depends(get_repo),
+) -> dict[str, Any]:
+    """Rank the tracked NSE/BSE universe using actual daily closes from the last 10 sessions."""
+    cache = get_cache()
+    cache_key = "market:performance:10sessions"
+    cached = cache.get_json(cache_key)
+    if cached is not None:
+        return cached
+
+    stocks = [
+        stock for stock in repo.list_stocks(limit=1000)
+        if str(stock.get("exchange") or "NSE").upper() in {"NSE", "BSE"}
+    ]
+    service = LiveMarketSyncService(repo)
+    semaphore = asyncio.Semaphore(12)
+    coverage: list[dict[str, Any]] = []
+    failed_count = 0
+
+    async with service._new_client() as client:
+        async def fetch_performance(stock: dict[str, Any]) -> dict[str, Any] | None:
+            nonlocal failed_count
+            ticker = str(stock["ticker"]).strip().upper()
+            exchange = str(stock.get("exchange") or "NSE").upper()
+            yahoo_symbol = (
+                f"{ticker}.BO"
+                if exchange == "BSE"
+                else to_yahoo_nse_symbol(ticker)
+            )
+            try:
+                async with semaphore:
+                    chart = await service._fetch_chart(yahoo_symbol, client, period="1mo")
+            except Exception:
+                failed_count += 1
+                return None
+            result = calculate_ten_session_performance(stock, chart.get("history", []))
+            if result is not None:
+                coverage.append(result)
+            return result
+
+        await asyncio.gather(*(fetch_performance(stock) for stock in stocks))
+
+    ranked = sorted(coverage, key=lambda item: item["change_pct"])
+    result = {
+        "period_sessions": 10,
+        "universe_count": len(stocks),
+        "coverage_count": len(coverage),
+        "unavailable_count": max(0, len(stocks) - len(coverage)),
+        "failed_count": failed_count,
+        "data_status": "available" if ranked else "unavailable",
+        "top_gainer": ranked[-1] if ranked else None,
+        "top_loser": ranked[0] if ranked else None,
+    }
+    cache.set_json(cache_key, result, ttl_seconds=1800 if ranked else 300)
+    return result

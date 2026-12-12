@@ -93,6 +93,27 @@ function isTradingDay(year: number, month: number, day: number): boolean {
   return !INDIAN_MARKET_HOLIDAYS.has(iso);
 }
 
+export function getLastTradingSessionDate(nowUtc: Date = new Date()): string {
+  const ist = getIstParts(nowUtc);
+  const isAfterMarketClose =
+    ist.hour > 15 || (ist.hour === 15 && ist.minute >= 30);
+  if (isTradingDay(ist.year, ist.month, ist.day) && isAfterMarketClose) {
+    return ist.isoDate;
+  }
+
+  const cursor = new Date(Date.UTC(ist.year, ist.month - 1, ist.day));
+  for (let offset = 0; offset < 370; offset += 1) {
+    cursor.setUTCDate(cursor.getUTCDate() - 1);
+    const year = cursor.getUTCFullYear();
+    const month = cursor.getUTCMonth() + 1;
+    const day = cursor.getUTCDate();
+    if (isTradingDay(year, month, day)) {
+      return `${year}-${pad2(month)}-${pad2(day)}`;
+    }
+  }
+  return ist.isoDate;
+}
+
 function istDateTimeToUtcMs(
   year: number,
   month: number,

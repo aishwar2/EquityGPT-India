@@ -35,13 +35,19 @@ import type { IPOGmpChangeItem, IPOItem } from "@/lib/types";
 import { allotmentTone, applyTone, cn, formatCrores, formatINR, ratingTone } from "@/lib/utils";
 import { useAppStore } from "@/store/useAppStore";
 
+type IPOQuickFilter = "all" | "apply" | "high_allotment" | "top_earning" | "high_gmp";
+
+function estimatedProfitPerLot(ipo: IPOItem): number {
+  return ipo.estimated_profit_per_lot ?? ipo.estimated_listing_gain_per_lot ?? ipo.gmp * ipo.lot_size;
+}
+
 function IPOTrackerContent() {
   const { user } = useAppStore();
   const searchParams = useSearchParams();
   const requestedSymbol = searchParams.get("symbol")?.toUpperCase() || "";
 
   const [statusFilter, setStatusFilter] = useState<string>("all");
-  const [quickFilter, setQuickFilter] = useState<"all" | "apply" | "high_allotment">("all");
+  const [quickFilter, setQuickFilter] = useState<IPOQuickFilter>("top_earning");
   const [searchQuery, setSearchQuery] = useState("");
   const [items, setItems] = useState<IPOItem[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});
@@ -109,11 +115,14 @@ function IPOTrackerContent() {
 
   const visibleItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return items.filter((ipo) => {
+    const filtered = items.filter((ipo) => {
       if (quickFilter === "apply" && !String(ipo.should_apply || "").toLowerCase().startsWith("apply")) {
         return false;
       }
       if (quickFilter === "high_allotment" && ipo.allotment_chance !== "High") {
+        return false;
+      }
+      if (quickFilter === "high_gmp" && ipo.gmp <= 0) {
         return false;
       }
       if (!q) return true;
@@ -123,6 +132,14 @@ function IPOTrackerContent() {
         ipo.sector.toLowerCase().includes(q)
       );
     });
+
+    if (quickFilter === "top_earning") {
+      return filtered.sort((a, b) => estimatedProfitPerLot(b) - estimatedProfitPerLot(a));
+    }
+    if (quickFilter === "high_gmp") {
+      return filtered.sort((a, b) => b.gmp_pct - a.gmp_pct);
+    }
+    return filtered;
   }, [items, quickFilter, searchQuery]);
 
   async function handleRefreshLive() {
@@ -299,16 +316,18 @@ function IPOTrackerContent() {
             ))}
           </div>
 
-          <div className="flex gap-1 rounded-xl border border-border bg-card p-1">
-            {[
-              { key: "all", label: "All Verdicts" },
-              { key: "apply", label: "Apply Picks" },
+          <div className="flex min-w-0 max-w-full gap-1 overflow-x-auto rounded-xl border border-border bg-card p-1 no-scrollbar">
+            {([
+              { key: "top_earning", label: "Top Est. Lot Gain" },
+              { key: "high_gmp", label: "Highest GMP" },
+              { key: "apply", label: "AI Apply Picks" },
               { key: "high_allotment", label: "High Allotment" },
-            ].map((chip) => (
+              { key: "all", label: "All Verdicts" },
+            ] satisfies Array<{ key: IPOQuickFilter; label: string }>).map((chip) => (
               <button
                 key={chip.key}
                 type="button"
-                onClick={() => setQuickFilter(chip.key as "all" | "apply" | "high_allotment")}
+                onClick={() => setQuickFilter(chip.key)}
                 className={cn(
                   "whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition-all",
                   quickFilter === chip.key
@@ -332,6 +351,9 @@ function IPOTrackerContent() {
           />
         </div>
       </div>
+      <p className="text-[11px] text-muted-foreground">
+        “Top Est. Lot Gain” ranks by estimated listing profit per lot. GMP-based estimates can change and are not guaranteed returns.
+      </p>
 
       {/* Collapsible Upcoming IPO & GMP Change Email Alerts */}
       {(alertsExpanded || alertNotice || alertError || alertPreview) && (
@@ -461,7 +483,7 @@ function IPOTrackerContent() {
             const applyDecision = ipo.should_apply || "Neutral / Wait";
             const ipoNature = ipo.ipo_nature || "Balanced / Selective";
             const lotPrice = ipo.lot_price ?? ipo.min_investment;
-            const profitPerLot = ipo.estimated_profit_per_lot ?? ipo.gmp * ipo.lot_size;
+            const profitPerLot = estimatedProfitPerLot(ipo);
 
             return (
               <Card

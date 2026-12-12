@@ -1,5 +1,10 @@
 import { useAppStore } from "@/store/useAppStore";
 import type {
+  PortfolioHistorySnapshot,
+  TrackedMutualFund,
+} from "@/store/useAppStore";
+import type {
+  AdminStockCreatePayload,
   AdminUserCreatePayload,
   AdminUserItem,
   AdminUserListResponse,
@@ -28,10 +33,15 @@ import type {
   SmtpConfigUpdatePayload,
   StockAnalysisData,
   StockItem,
+  TenDayMarketPerformance,
   UserProfile,
   WatchlistAlertSettings,
   WatchlistItem,
   WatchlistSendAlertResult,
+  ZerodhaAccountData,
+  ZerodhaConnectionStatus,
+  ZerodhaOrderResult,
+  ZerodhaQuote,
 } from "./types";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "/api/v1";
@@ -117,6 +127,8 @@ async function apiRequest<T>(path: string, options: RequestInit = {}, allowRetry
 
 export const marketApi = {
   getDashboard: () => apiRequest<DashboardData>("/dashboard"),
+  getTenDayMarketPerformance: () =>
+    apiRequest<TenDayMarketPerformance>("/market-performance/10d"),
   listStocks: (q?: string, sector?: string) => {
     const params = new URLSearchParams();
     if (q) params.set("q", q);
@@ -157,6 +169,84 @@ export const marketApi = {
   },
 
   getPortfolio: () => apiRequest<PortfolioAnalysis>("/portfolio"),
+  getZerodhaStatus: () => apiRequest<ZerodhaConnectionStatus>("/broker/zerodha/status"),
+  connectZerodha: () =>
+    apiRequest<{ login_url: string }>("/broker/zerodha/connect", { method: "POST" }),
+  getZerodhaAccount: () =>
+    apiRequest<ZerodhaAccountData>("/broker/zerodha/account"),
+  getZerodhaQuote: (exchange: string, symbol: string) => {
+    const params = new URLSearchParams({ exchange, symbol });
+    return apiRequest<ZerodhaQuote>(`/broker/zerodha/quote?${params.toString()}`);
+  },
+  placeZerodhaOrder: (payload: {
+    exchange: "NSE" | "BSE";
+    symbol: string;
+    transaction_type: "BUY" | "SELL";
+    quantity: number;
+    limit_price: number;
+    expected_ltp: number;
+    confirmed: boolean;
+  }) =>
+    apiRequest<ZerodhaOrderResult>("/broker/zerodha/orders", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  disconnectZerodha: () =>
+    apiRequest<{ connected: false; broker_session_invalidated: boolean }>(
+      "/broker/zerodha/connection",
+      { method: "DELETE" }
+    ),
+  getPortfolioHistory: async (userId: number) => {
+    const response = await apiRequest<{
+      items: Array<{
+        snapshot_date: string;
+        current_value: number;
+        invested_amount: number;
+        holdings: Array<{
+          ticker: string;
+          cmp: number;
+          current_value: number;
+          quantity: number;
+        }>;
+      }>;
+    }>("/portfolio/history");
+    return response.items.map((item) => ({
+      userId,
+      date: item.snapshot_date,
+      currentValue: item.current_value,
+      investedAmount: item.invested_amount,
+      holdings: item.holdings.map((holding) => ({
+        ticker: holding.ticker,
+        cmp: holding.cmp,
+        currentValue: holding.current_value,
+        quantity: holding.quantity,
+      })),
+    }));
+  },
+  syncPortfolioHistory: (items: PortfolioHistorySnapshot[]) =>
+    apiRequest<{ items: unknown[] }>("/portfolio/history", {
+      method: "PUT",
+      body: JSON.stringify({
+        items: items.map((item) => ({
+          snapshot_date: item.date,
+          current_value: item.currentValue,
+          invested_amount: item.investedAmount,
+          holdings: item.holdings?.map((holding) => ({
+            ticker: holding.ticker,
+            cmp: holding.cmp,
+            current_value: holding.currentValue,
+            quantity: holding.quantity,
+          })) ?? [],
+        })),
+      }),
+    }),
+  getTrackedMutualFunds: () =>
+    apiRequest<{ funds: TrackedMutualFund[] }>("/portfolio/mutual-funds"),
+  syncTrackedMutualFunds: (funds: TrackedMutualFund[]) =>
+    apiRequest<{ funds: TrackedMutualFund[] }>("/portfolio/mutual-funds", {
+      method: "PUT",
+      body: JSON.stringify({ funds }),
+    }),
   syncPortfolio: () =>
     apiRequest<PortfolioAnalysis>("/portfolio/sync", { method: "POST" }),
   uploadPortfolioCsv: (csv_content: string) =>
@@ -330,6 +420,7 @@ export const marketApi = {
       count: number;
       categories: string[];
       source: string;
+      as_of_ist: string | null;
       items: MutualFundItem[];
     }>(`/mutual-funds${qs ? `?${qs}` : ""}`);
   },
@@ -337,19 +428,49 @@ export const marketApi = {
     apiRequest<{ count: number; query: string; items: MutualFundSearchItem[] }>(
       `/mutual-funds/search?q=${encodeURIComponent(q)}&limit=${limit}`
     ),
-  getMutualFundDetail: (schemeCode: number) =>
-    apiRequest<MutualFundDetail>(`/mutual-funds/${schemeCode}`),
+  getMutualFundDetail: (schemeCode: number, forceRefresh = false) =>
+    apiRequest<MutualFundDetail>(
+      `/mutual-funds/${schemeCode}${forceRefresh ? "?force_refresh=true" : ""}`
+    ),
+  resolveMutualFundPurchaseNav: (schemeCode: number, investedOn: string, amount: number) =>
+    apiRequest<{
+      scheme_code: number;
+      invested_on: string;
+      resolved_nav_date: string;
+      purchase_nav: number;
+      units: number;
+    }>("/mutual-funds/purchase-nav", {
+      method: "POST",
+      body: JSON.stringify({ scheme_code: schemeCode, invested_on: investedOn, amount }),
+    }),
+  refreshMutualFundNavs: (schemeCodes: number[]) =>
+    apiRequest<{
+      items: MutualFundDetail[];
+      curated_funds: MutualFundItem[];
+      categories: string[];
+      as_of_ist: string;
+    }>("/mutual-funds/refresh", {
+      method: "POST",
+      body: JSON.stringify({ scheme_codes: schemeCodes }),
+    }),
 
   getMarketSessions: () => apiRequest<MarketSessionsResponse>("/market/sessions"),
 
   chatAdvisor: (
     message: string,
     model: AIModelOption = "gemini",
-    history: Array<{ role: "user" | "assistant"; content: string }> = []
+    history: Array<{ role: "user" | "assistant"; content: string }> = [],
+    options: { portfolioContext?: boolean; deepQuant?: boolean } = {}
   ) =>
     apiRequest<ChatResponse>("/chat", {
       method: "POST",
-      body: JSON.stringify({ message, model, history }),
+      body: JSON.stringify({
+        message,
+        model,
+        history,
+        portfolio_context: options.portfolioContext ?? true,
+        deep_quant: options.deepQuant ?? false,
+      }),
     }),
 
   login: (username: string, password: string) =>
@@ -373,6 +494,11 @@ export const marketApi = {
       method: "PATCH",
       body: JSON.stringify(prefs),
     }),
+  updateProfileImage: (profileImage: string | null) =>
+    apiRequest<UserProfile>("/auth/profile-image", {
+      method: "PUT",
+      body: JSON.stringify({ profile_image: profileImage }),
+    }),
   listAdminUsers: () => apiRequest<AdminUserListResponse>("/admin/users"),
   createAdminUser: (payload: AdminUserCreatePayload) =>
     apiRequest<AdminUserItem>("/admin/users", {
@@ -388,6 +514,18 @@ export const marketApi = {
     apiRequest<{ deleted: boolean; user_id: number; username: string }>(`/admin/users/${userId}`, {
       method: "DELETE",
     }),
+  listAdminStocks: () =>
+    apiRequest<{ count: number; items: StockItem[] }>("/admin/stocks"),
+  createAdminStock: (payload: AdminStockCreatePayload) =>
+    apiRequest<StockItem>("/admin/stocks", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteAdminStock: (ticker: string) =>
+    apiRequest<{ deleted: boolean; ticker: string }>(
+      `/admin/stocks/${encodeURIComponent(ticker)}`,
+      { method: "DELETE" }
+    ),
   getSmtpConfig: () => apiRequest<SmtpConfigResponse>("/admin/smtp"),
   updateSmtpConfig: (payload: SmtpConfigUpdatePayload) =>
     apiRequest<SmtpConfigResponse>("/admin/smtp", {

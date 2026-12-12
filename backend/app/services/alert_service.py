@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from typing import Any
 
 from app.db.repository import MarketRepository
 from app.services.email_service import send_watchlist_eod_alert_email
 from app.services.live_market_sync import LiveMarketSyncService
+from app.services.market_performance import portfolio_top_market_movers
 from app.services.news_engine import IST_TZ
 from app.services.scoring_engine import score_stock
+
+logger = logging.getLogger(__name__)
 
 
 def enrich_watchlist_items(items: list[dict[str, Any]], repo: MarketRepository) -> list[dict[str, Any]]:
@@ -43,12 +47,29 @@ def build_watchlist_eod_report(
     user: dict[str, Any],
     items: list[dict[str, Any]],
     report_date_ist: str,
+    portfolio_mover_alerts: dict[str, list[dict[str, Any]]] | None = None,
 ) -> str:
     """Format an End-of-Day NSE/BSE/MCX watchlist performance digest."""
     if not items:
+        lines = [
+            f"MarketMitra AI End-of-Day Watchlist Report ({report_date_ist})",
+            "Your watchlist currently has 0 tracked instruments.",
+        ]
+        if portfolio_mover_alerts is not None:
+            lines.extend(["", "Portfolio holdings in today's market top 20:"])
+            matched = False
+            for direction, label in (("gainers", "Gainers"), ("losers", "Losers")):
+                for holding in portfolio_mover_alerts.get(direction, []):
+                    matched = True
+                    lines.append(
+                        f"- {label} #{holding['market_rank']}: {holding['ticker']} "
+                        f"{float(holding['day_change_pct']):+.2f}%"
+                    )
+            if not matched:
+                lines.append("- No portfolio holdings ranked in today's top 20 gainers or losers.")
         return (
-            f"MarketMitra AI End-of-Day Watchlist Report ({report_date_ist})\n"
-            "Your watchlist currently has 0 tracked instruments. Add NSE, BSE, or MCX symbols in Watchlist to receive daily performance summaries."
+            "\n".join(lines)
+            + " Add NSE, BSE, or MCX symbols in Watchlist to receive daily performance summaries."
         )
 
     sorted_by_perf = sorted(items, key=lambda x: float(x.get("day_change_pct", 0.0)), reverse=True)
@@ -64,10 +85,22 @@ def build_watchlist_eod_report(
         f"Summary: {len(items)} tracked | {gainers} Gainers | {decliners} Decliners | Avg 1D Move: {avg_chg:+.2f}%",
         f"Top Mover: {top['ticker']} [{top.get('exchange', 'NSE')}] {float(top.get('day_change_pct', 0.0)):+.2f}% | "
         f"Weakest: {bottom['ticker']} [{bottom.get('exchange', 'NSE')}] {float(bottom.get('day_change_pct', 0.0)):+.2f}%",
-        "",
-        "Watchlist Breakdown:",
     ]
 
+    if portfolio_mover_alerts is not None:
+        lines.extend(["", "Portfolio holdings in today's market top 20:"])
+        matched = False
+        for direction, label in (("gainers", "Gainers"), ("losers", "Losers")):
+            for holding in portfolio_mover_alerts.get(direction, []):
+                matched = True
+                lines.append(
+                    f"- {label} #{holding['market_rank']}: {holding['ticker']} "
+                    f"{float(holding['day_change_pct']):+.2f}%"
+                )
+        if not matched:
+            lines.append("- No portfolio holdings ranked in today's top 20 gainers or losers.")
+
+    lines.extend(["", "Watchlist Breakdown:"])
     for row in items:
         exch = str(row.get("exchange") or "NSE")
         cmp_val = float(row.get("cmp", 0.0))
@@ -102,18 +135,29 @@ async def send_user_eod_watchlist_alert(
     """Sync watchlist quotes (best-effort) and dispatch the user's EOD watchlist report."""
     user_id = int(user["id"])
     raw_items = repo.list_watchlist(user_id)
+    portfolio = repo.get_or_create_default_portfolio(user_id)
+    portfolio_holdings = repo.get_portfolio_holdings(int(portfolio["id"]))
 
-    if sync_live and raw_items:
+    if sync_live and (raw_items or portfolio_holdings):
         service = LiveMarketSyncService(repo)
+        tickers = {
+            str(item.get("ticker") or "").strip().upper()
+            for item in [*raw_items, *portfolio_holdings]
+            if item.get("ticker")
+        }
         async with service._new_client() as client:
-            for item in raw_items:
+            for ticker in sorted(tickers):
                 try:
-                    await service.sync_stock(item["ticker"], client)
+                    await service.sync_stock(ticker, client)
                 except Exception:
                     continue
         raw_items = repo.list_watchlist(user_id)
 
     enriched = enrich_watchlist_items(raw_items, repo)
+    portfolio_mover_alerts = portfolio_top_market_movers(
+        portfolio_holdings,
+        repo.list_stocks(limit=1000),
+    )
     today_ist = datetime.now(UTC).astimezone(IST_TZ).date().isoformat()
     target_email = (recipient_email or user.get("alert_email") or "").strip().lower()
     if not target_email or "@" not in target_email:
@@ -123,6 +167,7 @@ async def send_user_eod_watchlist_alert(
         user=user,
         items=enriched,
         report_date_ist=today_ist,
+        portfolio_mover_alerts=portfolio_mover_alerts,
     )
     delivery = send_watchlist_eod_alert_email(
         to_email=target_email,
@@ -130,6 +175,7 @@ async def send_user_eod_watchlist_alert(
         report_date_ist=today_ist,
         report_body=report_body,
         items=enriched,
+        portfolio_mover_alerts=portfolio_mover_alerts,
     )
     repo.mark_eod_alert_sent(user_id, today_ist)
     return {
@@ -160,8 +206,12 @@ async def send_user_portfolio_news_alert(
 
     portfolio = repo.get_or_create_default_portfolio(user_id)
     holdings = repo.get_portfolio_holdings(int(portfolio["id"]))
-    stock_lookup = {str(s["ticker"]).upper(): s for s in repo.list_stocks(limit=500)}
+    stock_lookup = {str(s["ticker"]).upper(): s for s in repo.list_stocks(limit=1000)}
     p_analysis = analyze_portfolio(holdings, stock_lookup)
+    portfolio_mover_alerts = portfolio_top_market_movers(
+        holdings,
+        list(stock_lookup.values()),
+    )
 
     watch_items = enrich_watchlist_items(repo.list_watchlist(user_id), repo)
     tracked_tickers = {str(h["ticker"]).upper() for h in holdings} | {
@@ -199,6 +249,19 @@ async def send_user_portfolio_news_alert(
             )
         lines.append("")
 
+    lines.append("Portfolio holdings in today's market top 20:")
+    matched_movers = False
+    for direction, label in (("gainers", "Gainers"), ("losers", "Losers")):
+        for holding in portfolio_mover_alerts[direction]:
+            matched_movers = True
+            lines.append(
+                f"- {label} #{holding['market_rank']}: {holding['ticker']} "
+                f"{float(holding['day_change_pct']):+.2f}%"
+            )
+    if not matched_movers:
+        lines.append("- No portfolio holdings ranked in today's top 20 gainers or losers.")
+    lines.append("")
+
     if watch_items:
         lines.append("Watchlist Breakdown:")
         for w in watch_items[:10]:
@@ -221,6 +284,7 @@ async def send_user_portfolio_news_alert(
         report_date_ist=today_ist,
         report_body=report_body,
         items=watch_items,
+        portfolio_mover_alerts=portfolio_mover_alerts,
     )
     return {
         "status": "sent",
@@ -239,16 +303,37 @@ async def run_due_eod_watchlist_alerts(repo: MarketRepository) -> int:
     today_ist = now_ist.date().isoformat()
     hhmm_now = now_ist.strftime("%H:%M")
 
-    sent_count = 0
+    due_users = []
     for user in repo.list_users_for_eod_alerts():
         if str(user.get("last_eod_alert_date") or "") == today_ist:
             continue
         send_after = str(user.get("alert_send_time_ist") or "15:45")
-        if hhmm_now < send_after:
-            continue
+        if hhmm_now >= send_after:
+            due_users.append(user)
+
+    if not due_users:
+        return 0
+
+    market_refreshed = False
+    try:
+        sync_result = await LiveMarketSyncService(repo).sync_all(include_news=False)
+        market_refreshed = sync_result["stocks_updated"] > 0
+    except Exception:
+        logger.exception("Market refresh failed before scheduled portfolio mover alerts.")
+
+    sent_count = 0
+    for user in due_users:
         try:
-            await send_user_eod_watchlist_alert(repo, user, sync_live=True)
+            await send_user_eod_watchlist_alert(
+                repo,
+                user,
+                sync_live=not market_refreshed,
+            )
             sent_count += 1
         except Exception:
+            logger.exception(
+                "Scheduled portfolio mover email failed for user %s.",
+                user.get("id"),
+            )
             continue
     return sent_count

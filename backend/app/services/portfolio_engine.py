@@ -13,6 +13,24 @@ from typing import Any
 from app.core.security import normalize_ticker
 from app.services.scoring_engine import compute_risk_score, score_stock
 
+SECTOR_FALLBACKS = {
+    "ANLON": "Engineering & Infrastructure",
+    "BEL": "Defence & Aerospace",
+    "DHOOTTRANS": "Auto Components",
+    "JAYKAY": "Industrial Manufacturing",
+    "MAZDOCK": "Defence & Aerospace",
+    "MCX": "Financial Services",
+    "MILKYMIST": "Food & Dairy",
+    "OPTIEMUS": "Telecom & Electronics",
+    "PCJEWELLER": "Retail & Jewellery",
+    "RAYMOND": "Textiles & Apparel",
+    "ROSSELL": "Aerospace & Defence",
+    "SHANTIGOLD": "Retail & Jewellery",
+    "SUNFLAG": "Metals & Mining",
+    "SUNTV": "Media & Entertainment",
+    "SUZLON": "Renewable Energy",
+}
+
 
 def parse_portfolio_csv(csv_text: str) -> list[dict[str, Any]]:
     """Parse CSV/TSV rows formatted as `Ticker,Qty,BuyPrice` into validated holding records."""
@@ -197,7 +215,11 @@ def analyze_portfolio(
             cmp = float(stock["cmp"])
             prev_close = float(stock["prev_close"])
             sector = str(stock["sector"])
+            if sector.strip().lower() in {"", "equity", "indian equities", "unclassified"}:
+                sector = SECTOR_FALLBACKS.get(ticker, sector)
             name = str(stock["name"])
+            market_cap_category = str(stock.get("market_cap_category") or "Unclassified")
+            beta = float(stock.get("beta") or 1.0)
             risk_score_val, _, _ = compute_risk_score(stock)
             rec = score_stock(stock)
             ai_rating = rec.rating
@@ -205,8 +227,10 @@ def analyze_portfolio(
         else:
             cmp = buy_price
             prev_close = buy_price
-            sector = "Unclassified"
+            sector = SECTOR_FALLBACKS.get(ticker, "Unclassified")
             name = ticker
+            market_cap_category = "Unclassified"
+            beta = 1.0
             risk_score_val = 55.0
             ai_rating = "Hold"
             ai_score = 50.0
@@ -230,6 +254,8 @@ def analyze_portfolio(
                 "buy_price": round(buy_price, 2),
                 "cmp": round(cmp, 2),
                 "prev_close": round(prev_close, 2),
+                "market_cap_category": market_cap_category,
+                "beta": round(beta, 2),
                 "invested_value": round(invested, 2),
                 "current_value": round(cur_val, 2),
                 "pnl": round(pnl, 2),

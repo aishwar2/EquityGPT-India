@@ -6,7 +6,6 @@ import { Clock } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import {
-  formatIstClock,
   getAllMarketCountdowns,
   type MarketCountdownState,
 } from "@/lib/marketHours";
@@ -28,47 +27,72 @@ function statusDotColor(status: MarketCountdownState["status"]): string {
   return "bg-slate-400";
 }
 
-export function MarketCountdowns({ variant = "cards" }: { variant?: "cards" | "header" }) {
+export function MarketCountdowns({
+  variant = "cards",
+}: {
+  variant?: "cards" | "compact" | "hours";
+}) {
   const [now, setNow] = useState<Date>(() => new Date());
 
   useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 1000);
+    const timer = setInterval(() => setNow(new Date()), variant === "hours" ? 60_000 : 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [variant]);
 
   const markets = getAllMarketCountdowns(now);
 
-  if (variant === "header") {
+  if (variant === "compact") {
     return (
-      <div
-        aria-label="Live market opening and closing countdowns"
-        className="hidden xl:flex items-center gap-1.5 rounded-xl border border-border bg-card/80 px-2.5 py-1 text-[11px]"
-      >
-        {markets.map((m, idx) => (
-          <React.Fragment key={m.market}>
-            {idx > 0 && <span className="h-3.5 w-px bg-border" />}
-            <div
-              className="flex items-center gap-1.5 px-1"
-              title={`${m.fullName} (${m.openTimeIst} – ${m.closeTimeIst}) · ${m.countdownLabel} ${m.formattedCountdown}`}
-            >
-              <span className={cn("h-1.5 w-1.5 rounded-full shrink-0", statusDotColor(m.status))} />
-              <span className="font-bold text-foreground">{m.market}</span>
-              <span
-                className={cn(
-                  "font-mono font-semibold",
-                  m.status === "OPEN"
-                    ? "text-emerald-600 dark:text-emerald-400"
-                    : m.status === "PRE-OPEN"
-                      ? "text-amber-600 dark:text-amber-400"
-                      : "text-muted-foreground"
-                )}
-              >
-                {m.status === "OPEN" ? "Close" : "Open"} {m.formattedCountdown}
-              </span>
-            </div>
-          </React.Fragment>
+      <div aria-label="Live market sessions" className="flex flex-wrap items-center gap-2">
+        {markets.map((m) => (
+          <div
+            key={m.market}
+            title={`${m.fullName} (${m.openTimeIst} – ${m.closeTimeIst})`}
+            className="inline-flex items-center gap-2 rounded-full border border-border bg-card/70 px-3 py-1.5 text-[11px]"
+          >
+            <span className={cn("h-1.5 w-1.5 rounded-full shrink-0", statusDotColor(m.status))} />
+            <span className="font-bold text-foreground">{m.market}</span>
+            <span className="text-muted-foreground">{m.status}</span>
+            <span className="font-mono font-semibold tabular-nums text-foreground">
+              {m.status === "OPEN" ? "Closes" : "Opens"} {m.formattedCountdown}
+            </span>
+          </div>
         ))}
       </div>
+    );
+  }
+
+  if (variant === "hours") {
+    return (
+      <section aria-label="Market opening and closing times" className="space-y-1.5">
+        <div className="flex items-center gap-1.5 px-1 text-[11px] font-semibold text-muted-foreground">
+          <Clock className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+          <h2>Market hours</h2>
+          <span className="font-normal">· IST</span>
+        </div>
+        <div className="grid grid-cols-1 divide-y divide-border/70 rounded-xl border border-border/80 bg-card/70 px-3 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+          {markets.map((market) => (
+            <div
+              key={market.market}
+              title={`${market.fullName} · ${market.segment}`}
+              className="flex items-center justify-between gap-3 py-2 sm:px-3"
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <span className={cn("h-2 w-2 shrink-0 rounded-full", statusDotColor(market.status))} />
+                <div className="min-w-0">
+                  <p className="text-xs font-bold">{market.market}</p>
+                  <p className="text-[10px] text-muted-foreground">
+                    {market.openTimeIst.replace(" IST", "")}–{market.closeTimeIst.replace(" IST", "")}
+                  </p>
+                </div>
+              </div>
+              <Badge tone={statusTone(market.status)} className="shrink-0 text-[9px]">
+                  {market.status}
+              </Badge>
+            </div>
+          ))}
+        </div>
+      </section>
     );
   }
 
@@ -81,9 +105,6 @@ export function MarketCountdowns({ variant = "cards" }: { variant?: "cards" | "h
             Live Market Sessions &amp; Countdowns (NSE · BSE · MCX)
           </h2>
         </div>
-        <span className="font-mono text-xs font-semibold text-sky-700 dark:text-sky-400">
-          IST Clock: {formatIstClock(now)}
-        </span>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4">

@@ -28,6 +28,40 @@ class MarketRepository:
     def get_user_by_id(self, user_id: int) -> dict[str, Any] | None:
         return self.db.execute_one("SELECT * FROM users WHERE id = ?", (user_id,))
 
+    def get_zerodha_session(self, user_id: int) -> dict[str, Any] | None:
+        return self.db.execute_one(
+            """
+            SELECT broker_user_id, broker_user_name, encrypted_access_token, connected_at
+            FROM broker_sessions WHERE user_id = ?
+            """,
+            (user_id,),
+        )
+
+    def save_zerodha_session(
+        self,
+        user_id: int,
+        broker_user_id: str,
+        broker_user_name: str,
+        encrypted_access_token: str,
+    ) -> None:
+        self.db.execute_write(
+            """
+            INSERT INTO broker_sessions (
+                user_id, broker_user_id, broker_user_name, encrypted_access_token, connected_at
+            ) VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                broker_user_id = excluded.broker_user_id,
+                broker_user_name = excluded.broker_user_name,
+                encrypted_access_token = excluded.encrypted_access_token,
+                connected_at = excluded.connected_at
+            RETURNING id
+            """,
+            (user_id, broker_user_id, broker_user_name, encrypted_access_token, _now_iso()),
+        )
+
+    def delete_zerodha_session(self, user_id: int) -> None:
+        self.db.execute_write("DELETE FROM broker_sessions WHERE user_id = ?", (user_id,))
+
     def create_user(
         self,
         email: str,
@@ -199,6 +233,13 @@ class MarketRepository:
         )
         return self.get_user_by_id(user_id)
 
+    def update_user_profile_image(self, user_id: int, profile_image: str | None) -> dict[str, Any] | None:
+        self.db.execute_write(
+            "UPDATE users SET profile_image = ? WHERE id = ?",
+            (profile_image, user_id),
+        )
+        return self.get_user_by_id(user_id)
+
     # ------------------------------------------------------------------
     # Stocks & Financials
     # ------------------------------------------------------------------
@@ -222,6 +263,17 @@ class MarketRepository:
 
     def get_stock_by_ticker(self, ticker: str) -> dict[str, Any] | None:
         return self.db.execute_one("SELECT * FROM stocks WHERE UPPER(ticker) = UPPER(?)", (ticker.strip(),))
+
+    def delete_stock_by_ticker(self, ticker: str) -> dict[str, Any] | None:
+        """Delete a tracked stock and its dependent financial/recommendation rows."""
+        stock = self.get_stock_by_ticker(ticker)
+        if not stock:
+            return None
+        stock_id = int(stock["id"])
+        self.db.execute_write("DELETE FROM financials WHERE stock_id = ?", (stock_id,))
+        self.db.execute_write("DELETE FROM recommendations WHERE stock_id = ?", (stock_id,))
+        self.db.execute_write("DELETE FROM stocks WHERE id = ?", (stock_id,))
+        return stock
 
     def get_financials(self, stock_id: int) -> list[dict[str, Any]]:
         return self.db.execute_query(
@@ -564,6 +616,89 @@ class MarketRepository:
             (portfolio_id, ticker),
         )
         return self.get_portfolio_holdings(portfolio_id)
+
+    def list_portfolio_history(self, user_id: int) -> list[dict[str, Any]]:
+        rows = self.db.execute_query(
+            """
+            SELECT snapshot_date, current_value, invested_amount, holdings_json
+            FROM portfolio_history_snapshots
+            WHERE user_id = ?
+            ORDER BY snapshot_date ASC
+            """,
+            (user_id,),
+        )
+        for row in rows:
+            row["holdings"] = json.loads(row.pop("holdings_json") or "[]")
+        return rows
+
+    def save_portfolio_history(
+        self, user_id: int, snapshots: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        for snapshot in snapshots:
+            holdings_json = json.dumps(snapshot.get("holdings", []), separators=(",", ":"))
+            self.db.execute_write(
+                """
+                INSERT INTO portfolio_history_snapshots (
+                    user_id, snapshot_date, current_value, invested_amount, holdings_json
+                )
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(user_id, snapshot_date) DO UPDATE SET
+                    current_value = excluded.current_value,
+                    invested_amount = excluded.invested_amount,
+                    holdings_json = excluded.holdings_json
+                """,
+                (
+                    user_id,
+                    snapshot["snapshot_date"],
+                    float(snapshot["current_value"]),
+                    float(snapshot["invested_amount"]),
+                    holdings_json,
+                ),
+            )
+        self.db.execute_write(
+            """
+            DELETE FROM portfolio_history_snapshots
+            WHERE user_id = ? AND snapshot_date NOT IN (
+                SELECT snapshot_date FROM portfolio_history_snapshots
+                WHERE user_id = ? ORDER BY snapshot_date DESC LIMIT 500
+            )
+            """,
+            (user_id, user_id),
+        )
+        return self.list_portfolio_history(user_id)
+
+    def list_tracked_mutual_funds(self, user_id: int) -> list[dict[str, Any]]:
+        rows = self.db.execute_query(
+            """
+            SELECT fund_json FROM tracked_mutual_funds
+            WHERE user_id = ? ORDER BY scheme_code ASC
+            """,
+            (user_id,),
+        )
+        return [json.loads(row["fund_json"]) for row in rows]
+
+    def replace_tracked_mutual_funds(
+        self, user_id: int, funds: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        delete_sql = "DELETE FROM tracked_mutual_funds WHERE user_id = ?"
+        insert_sql = """
+            INSERT INTO tracked_mutual_funds (user_id, scheme_code, fund_json)
+            VALUES (?, ?, ?)
+        """
+        params = [
+            (user_id, fund["scheme_code"], json.dumps(fund, separators=(",", ":")))
+            for fund in funds
+        ]
+        with self.db.connection() as conn:
+            cursor = conn.cursor()
+            if self.db.is_postgres:
+                delete_sql = delete_sql.replace("?", "%s")
+                insert_sql = insert_sql.replace("?", "%s")
+            cursor.execute(delete_sql, (user_id,))
+            if params:
+                cursor.executemany(insert_sql, params)
+            conn.commit()
+        return self.list_tracked_mutual_funds(user_id)
 
     # ------------------------------------------------------------------
     # IPOs

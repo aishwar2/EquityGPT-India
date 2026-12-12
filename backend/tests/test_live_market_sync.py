@@ -110,6 +110,7 @@ class TestLiveMarketSync(unittest.TestCase):
         self.assertGreater(parsed["day_change_pct"], 2.0)
         self.assertGreater(parsed["volume_ratio"], 1.3)
         self.assertTrue(len(parsed["history"]) >= 1)
+        self.assertEqual(parsed["history"][0]["date"], "2025-01-01")
 
         with self.assertRaises(ValueError):
             parse_yahoo_chart({"chart": {"result": []}})
